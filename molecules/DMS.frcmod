@@ -1,0 +1,14 @@
+DMSO explicit GAFF2 torsion assignment (validated LEaP diagnostic)
+MASS
+
+BOND
+
+ANGLE
+
+DIHE
+h1-c3-s4-c3    1    0.000    0.000    1.000
+h1-c3-s4-o     1    0.200    0.000    3.000
+
+IMPROPER
+
+NONBON

@@ -1,0 +1,322 @@
+"""Stagewise preparation, relaxation and thermalization of neutral molecular liquids.
+
+Reuses the existing Dynemol-Agent tools. No engine or controller modifications.
+Run prepare, inspect outputs, then relax, then thermalize in that order.
+"""
+import argparse
+from collections import Counter
+import hashlib
+import json
+import math
+from pathlib import Path
+import re
+import subprocess
+import sys
+import shutil
+
+NA = 6.02214076e23
+
+
+def box_length(count, mass, density):
+    if not isinstance(count, int) or count < 2 or not all(
+            math.isfinite(x) and x > 0 for x in (mass, density)):
+        raise ValueError('Require at least two molecules, positive mass and density')
+    return (count * mass * 1e24 / (density * NA)) ** (1 / 3)
+
+
+def atom_records(path):
+    return [s for s in Path(path).read_text().splitlines()
+            if s.startswith(('ATOM  ', 'HETATM'))]
+
+
+def atom_signature(line):
+    return line[12:16].strip(), line[76:78].strip().upper()
+
+
+def validate_packing(path, template, residue, count, tolerance, box):
+    from .pdb_utils import check_intermolecular_distances
+    atoms, single = atom_records(path), atom_records(template)
+    if not single or len(atoms) != count * len(single):
+        raise ValueError('Unexpected packed atom count')
+    wanted = [atom_signature(a) for a in single]
+    seen = set()
+    for i in range(count):
+        group = atoms[i*len(single):(i+1)*len(single)]
+        ids = {(a[17:20].strip(), int(a[22:29])) for a in group}
+        if len(ids) != 1 or next(iter(ids))[0] != residue or seen.intersection(ids):
+            raise ValueError('Incorrect residue identity or numbering in packed structure')
+        seen.update(ids)
+        if [atom_signature(a) for a in group] != wanted:
+            raise ValueError('Packed atom order or type differs from topology template')
+        for a in group:
+            if not all(math.isfinite(float(a[j:j+8])) for j in (30, 38, 46)):
+                raise ValueError('Nonfinite packed coordinate')
+    distances = check_intermolecular_distances(path, box, periodic=True)
+    # Allow 0.004 A for PDB coordinate and cell rounding only.
+    if distances['minimum_distance'] < tolerance - 0.004:
+        raise ValueError(f'Packed minimum distance violates tolerance: {distances}')
+    return distances
+
+
+def write_card(path, residue, count, atoms, temperature, pressure):
+    Path(path).write_text(f'''DRIVER = MM_Dynamics
+file_type = structure
+file_format = pdb
+t_i = 0.d0
+t_f = 0.01
+n_t = 1000
+PBC = [ 1 , 1 , 1 ]
+N_of_species = 1
+N_of_molecules = {count}
+species(1) % residue = {residue}
+species(1) % N_of_molecules = {count}
+species(1) % N_of_atoms = {atoms}
+species(1) % flex = true
+thermostat = Berendsen
+temperature = {temperature:.12g}
+thermal_relaxation_time = 0.00005
+pressure = {pressure:.12g}
+pressure_relaxation_time = 0.00005
+cutoff_radius = 10.d0
+damping_Wolf = 0.25d0
+driver_MM = MM_Dynamics
+read_velocities = false
+MM_input_format = GAFF
+MM_log_step = 100
+MM_frame_step = 1000
+''')
+
+
+def checksum(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def stage_frcmods(sources, amber):
+    """Copy explicit overrides in caller order; use safe LEaP filenames."""
+    entries = []
+    for i, source in enumerate(sources, 1):
+        source = Path(source).resolve(strict=True)
+        if not source.is_file() or not source.stat().st_size:
+            raise ValueError(f'Expected a nonempty supplementary parameter file: {source}')
+        target = amber / f'override_{i:03d}.frcmod'
+        with source.open('rb') as src, target.open('xb') as dst:
+            shutil.copyfileobj(src, dst)
+        entries.append(dict(source=str(source), file=str(target.relative_to(amber.parent)),
+                            sha256=checksum(target)))
+        print(f'Explicit user-supplied force-field override: {source} -> {target}', flush=True)
+    return entries
+
+
+def leap_script(residue, mol2, frcmod, overrides):
+    lines = ['source leaprc.gaff2', f'mol = loadmol2 {mol2.name}',
+             f'loadamberparams {frcmod.name}']
+    lines.extend(f'loadamberparams {Path(entry["file"]).name}' for entry in overrides)
+    lines.extend(['check mol', f'saveamberparm mol {residue}.prmtop {residue}.inpcrd', 'quit'])
+    return '\n'.join(lines) + '\n'
+
+
+def prepare(source, output, *, residue, count, density, temperature=300.,
+            pressure=1., tolerance=2., seed=12345, expected_formula=None, frcmods=()):
+    from .ambertools import parameterize_molecule, run_command
+    from .pdb_utils import prepare_for_antechamber, convert_to_dynemol
+    from .dynemol_ff import export_dynemol
+    from .packmol import generate_structure
+    from .card_validation import validate_card
+    import parmed as pmd
+
+    source = Path(source).resolve(strict=True)
+    root = Path(output).resolve()
+    if not re.fullmatch(r'[A-Z][A-Z0-9]{2}', residue) or residue == 'HOH':
+        raise ValueError('Use a three-character uppercase non-water residue')
+    if not all(math.isfinite(x) and x > 0 for x in (density, temperature, tolerance)) or not math.isfinite(pressure):
+        raise ValueError('Invalid physical input')
+    if (temperature, pressure) != (300., 1.):
+        raise ValueError('Current autonomous controller requires 300 K and 1 atm')
+    if not 2 <= count <= 9999 or not 1 <= seed <= 2147483647:
+        raise ValueError('Invalid molecule count or packing seed')
+    frcmods = tuple(Path(f).resolve(strict=True) for f in frcmods)
+    root.mkdir(parents=True, exist_ok=False)
+    amber = root/'amber'
+    amber.mkdir()
+    original = atom_records(source)
+    if not original or any(not a[76:78].strip() for a in original):
+        raise ValueError('Single-molecule PDB must contain explicit elements and hydrogens')
+    if len({(a[17:20], a[21:27]) for a in original}) != 1:
+        raise ValueError('Expected a single molecular residue')
+    original_elements = Counter(a[76:78].strip().upper() for a in original)
+    clean = prepare_for_antechamber(source, {}, amber/'molecule.pdb')
+    mol2, frcmod = parameterize_molecule(clean, residue, amber, net_charge=0,
+                                       multiplicity=1, charge_method='bcc', forcefield='gaff2')
+    if 'ATTN' in frcmod.read_text().upper():
+        raise ValueError('parmchk2 flagged parameters requiring review; see FRCMOD')
+    leap = amber/'tleap.in'
+    overrides = stage_frcmods(frcmods, amber)
+    leap.write_text(leap_script(residue, mol2, frcmod, overrides))
+    # Preserve provenance even if topology generation or conversion fails.
+    (amber/'parameter_sources.json').write_text(json.dumps({
+        'base_forcefield': 'gaff2', 'generated_frcmod': {
+            'file': str(frcmod.relative_to(root)), 'sha256': checksum(frcmod)},
+        'overrides': overrides, 'tleap_input_sha256': checksum(leap)}, indent=2)+'\n')
+    run_command(['tleap', '-f', leap.name], amber, 'tleap.log')
+    log = (amber/'tleap.log').read_text()
+    match = re.search(r'Errors\s*=\s*(\d+)\s*;\s*Warnings\s*=\s*(\d+)', log)
+    if not match or int(match.group(1)):
+        raise RuntimeError('LEaP did not report zero errors; inspect tleap.log')
+    prmtop, inpcrd = amber/f'{residue}.prmtop', amber/f'{residue}.inpcrd'
+    topology = pmd.load_file(str(prmtop), xyz=str(inpcrd))
+    if len(topology.residues) != 1 or topology.residues[0].name.upper() != residue:
+        raise ValueError('Unexpected Amber residue')
+    elements = Counter(pmd.periodic_table.Element[a.atomic_number].upper() for a in topology.atoms)
+    if elements != original_elements or len(topology.atoms) != len(original):
+        raise ValueError('Element composition changed during parameterization')
+    if expected_formula is not None and elements != Counter(expected_formula):
+        raise ValueError(f'Unexpected formula: {elements}')
+    if any(not math.isfinite(a.mass) or a.mass <= 0 or not math.isfinite(a.charge) for a in topology.atoms):
+        raise ValueError('Invalid atomic mass or charge')
+    charge = sum(a.charge for a in topology.atoms)
+    if abs(charge) > 1e-4:
+        raise ValueError(f'Expected a neutral molecule, got charge {charge}')
+    mass = sum(a.mass for a in topology.atoms)
+    atoms = len(topology.atoms)
+    if count * atoms > 99999:
+        raise ValueError('PDB atom serial field would overflow')
+    length = box_length(count, mass, density)
+    # Use the same cell in Packmol and in the rounded PDB CRYST1 record.
+    side = round(length, 3)
+    if side <= 20.0 or side >= 100.0:
+        raise ValueError('Cell incompatible with current 10 A cutoff or PDB reader range')
+    box = (side,)*3
+    ffdir = root/'forcefield'
+    try:
+        psf, prm, template = export_dynemol(prmtop, inpcrd, ffdir)
+    except (ValueError, NotImplementedError) as exc:
+        report = root/'preparation_failure.json'
+        report.write_text(json.dumps(dict(stage='forcefield_export',
+            source=str(prmtop), topology_sha256=checksum(prmtop),
+            error_type=type(exc).__name__, message=str(exc),
+            parameter_sources='amber/parameter_sources.json'), indent=2)+'\n')
+        print(f'PREPARATION FAILED: force-field export\n{exc}\nDiagnostic: {report}',
+              file=sys.stderr, flush=True)
+        raise
+    # Preserve the converter's unsupported-interaction checks unchanged.
+    packed = generate_structure({template: count}, box, root/'packing',
+                                tolerance=tolerance, seed=seed, periodic=True)
+    mapping = {}
+    for a in atom_records(template):
+        typ, element = atom_signature(a)
+        if not element or (typ in mapping and mapping[typ] != element):
+            raise ValueError('Inconsistent element for atom type')
+        mapping[typ] = element
+    structure = convert_to_dynemol(packed, box, mapping, root/'input.pdb')
+    distances = validate_packing(structure, template, residue, count, tolerance, box)
+    card = root/'card.inpt'
+    write_card(card, residue, count, atoms, temperature, pressure)
+    result = validate_card(card, structure, system_kind='periodic')
+    if not result.ok:
+        raise ValueError('Card validation failed: ' + '; '.join(result.errors))
+    files = [structure, card, psf, prm, template, prmtop, inpcrd, mol2, frcmod, leap,
+             amber/'parameter_sources.json'] + [root/e['file'] for e in overrides]
+    manifest = dict(residue=residue, count=count, atoms_per_molecule=atoms,
+                    elements=dict(elements), mass_g_mol=mass, net_charge=charge,
+                    reference_density_g_cm3=density, box_A=box,
+                    realized_density_g_cm3=count*mass*1e24/(NA*side**3),
+                    temperature_K=temperature, pressure_atm=pressure,
+                    packing_tolerance_A=tolerance, packing_seed=seed,
+                    distances=distances, tleap_warning_count=int(match.group(2)),
+                    card_warnings=list(result.warnings), supplementary_frcmods=overrides,
+                    files={str(p.relative_to(root)):checksum(p) for p in files})
+    (root/'preparation.json').write_text(json.dumps(manifest, indent=2)+'\n')
+    print(json.dumps(manifest, indent=2))
+    return manifest
+
+
+def load_preparation(root):
+    manifest = json.loads((root/'preparation.json').read_text())
+    for name, digest in manifest['files'].items():
+        if checksum(root/name) != digest:
+            raise ValueError(f'Prepared input changed: {name}')
+    return manifest
+
+
+def relax(root, launcher):
+    from .workflow import Stage, run_workflow
+    m = load_preparation(root)
+    # Same first four preliminary stages as Test 26, not a glycerol-specific fit.
+    settings = [
+        ('stage_01_quench', .01, 1000, .00005, .00005),
+        ('stage_02_relaxation', 1., 20000, .001, .001),
+        ('stage_03_density', 10., 100000, .01, .0005),
+        ('stage_04_stabilize', 20., 200000, .01, .005),
+    ]
+    protocol = [Stage(name, duration, steps, dict(thermal_relaxation_time=tt,
+                pressure_relaxation_time=tp, MM_log_step=100, MM_frame_step=1000))
+                for name, duration, steps, tt, tp in settings]
+    return run_workflow(root/'relaxation', root/'input.pdb',
+                        [root/'forcefield/input.prm', root/f"forcefield/{m['residue']}.psf"],
+                        root/'card.inpt', protocol, system_kind='periodic', launcher=launcher)
+
+
+def thermalize(root, launcher, dry_run):
+    from .run_validation import check_run
+    m = load_preparation(root)
+    history = json.loads((root/'relaxation/workflow_history.json').read_text())
+    if len(history) != 4 or any(r['status'] != 'completed' or not r.get('simulation_validated') for r in history):
+        raise ValueError('Preliminary relaxation not completed and validated')
+    source = root/'relaxation/stage_04_stabilize'
+    checked = check_run(source)
+    if not checked.ok:
+        raise ValueError('Invalid relaxation endpoint: ' + '; '.join(checked.errors))
+    if not (source/'sandbox.trunk/coords.out').is_file():
+        raise FileNotFoundError('Full-precision endpoint required')
+    # Reuse the original Test 34 CLI, including its fixed budget and policy.
+    command = [sys.executable, '-m', 'tools.autonomous_workflow',
+               '--restart-from', str(source), '--output', str(root/'thermalization'),
+               '--forcefield', 'input.prm', f"{m['residue']}.psf", '--launcher', launcher]
+    if dry_run:
+        command.append('--dry-run')
+    subprocess.run(command, check=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    subs = parser.add_subparsers(dest='phase', required=True)
+    p = subs.add_parser('prepare')
+    p.add_argument('--molecule', required=True, type=Path)
+    p.add_argument('--output', required=True, type=Path)
+    p.add_argument('--residue', required=True)
+    p.add_argument('--count', type=int, default=100)
+    p.add_argument('--density', type=float, required=True)
+    p.add_argument('--temperature', type=float, default=300.)
+    p.add_argument('--pressure', type=float, default=1.)
+    p.add_argument('--tolerance', type=float, default=2.)
+    p.add_argument('--seed', type=int, default=12345)
+    p.add_argument('--frcmod', action='append', type=Path, default=[],
+                   help='Explicit supplementary parameter file; repeat to load in order')
+    p.add_argument('--formula', help='Optional explicit formula, e.g. C3H8O3')
+    for phase in ('relax', 'thermalize'):
+        q = subs.add_parser(phase)
+        q.add_argument('--output', required=True, type=Path)
+        q.add_argument('--launcher', default='~/bin/run-SN.sh')
+        if phase == 'thermalize':
+            q.add_argument('--dry-run', action='store_true')
+    a = parser.parse_args()
+    if a.phase == 'prepare':
+        formula = None
+        if a.formula:
+            pairs = re.findall(r'([A-Z][a-z]?)(\d*)', a.formula)
+            if ''.join(e+n for e,n in pairs) != a.formula:
+                parser.error('Invalid molecular formula')
+            formula = Counter()
+            for e, n in pairs:
+                formula[e.upper()] += int(n or '1')
+        prepare(a.molecule, a.output, residue=a.residue, count=a.count,
+                density=a.density, temperature=a.temperature, pressure=a.pressure,
+                tolerance=a.tolerance, seed=a.seed, expected_formula=formula, frcmods=a.frcmod)
+    elif a.phase == 'relax':
+        relax(a.output.resolve(strict=True), a.launcher)
+    else:
+        thermalize(a.output.resolve(strict=True), a.launcher, a.dry_run)
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,1813 @@
+{
+  "simulations/test35/thermalization/standard": {
+    "sources": [
+      "simulations/test35/thermalization/standard/adaptive/workflow_history.json",
+      "simulations/test35/thermalization/standard/pilot/workflow_history.json"
+    ],
+    "results": [
+      {
+        "time_ps": 20.0,
+        "blocks": 5,
+        "old_classification": null,
+        "classification": "undetermined",
+        "reason": "insufficient history",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": 6.204627108914053,
+        "analysis_end_ps": 20.0,
+        "analysis_lag_ps": 0.0
+      },
+      {
+        "time_ps": 30.0,
+        "blocks": 7,
+        "old_classification": "near_target",
+        "classification": "near_target",
+        "reason": "recent mean within temperature band; not a convergence decision",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": 4.371966238717539,
+        "analysis_end_ps": 28.0,
+        "analysis_lag_ps": 2.0
+      },
+      {
+        "time_ps": 40.0,
+        "blocks": 10,
+        "old_classification": "near_target",
+        "classification": "near_target",
+        "reason": "recent mean within temperature band; not a convergence decision",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": 1.3577266991032502,
+        "analysis_end_ps": 40.0,
+        "analysis_lag_ps": 0.0
+      },
+      {
+        "time_ps": 50.0,
+        "blocks": 12,
+        "old_classification": "stagnating",
+        "classification": "near_target",
+        "reason": "recent mean within temperature band; not a convergence decision",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": 2.4140926173076878,
+        "analysis_end_ps": 48.0,
+        "analysis_lag_ps": 2.0
+      }
+    ]
+  },
+  "simulations/test36/thermalization/fine": {
+    "sources": [
+      "simulations/test36/thermalization/fine/adaptive/workflow_history.json",
+      "simulations/test36/thermalization/fine/pilot/workflow_history.json"
+    ],
+    "results": [
+      {
+        "time_ps": 5.0,
+        "blocks": 5,
+        "old_classification": null,
+        "classification": "undetermined",
+        "reason": "insufficient history",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": 7.612170868605358,
+        "analysis_end_ps": 5.0,
+        "analysis_lag_ps": 0.0
+      },
+      {
+        "time_ps": 10.0,
+        "blocks": 10,
+        "old_classification": "stagnating",
+        "classification": "undetermined",
+        "reason": "insufficient history",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": 7.106338709835285,
+        "analysis_end_ps": 10.0,
+        "analysis_lag_ps": 0.0
+      },
+      {
+        "time_ps": 15.0,
+        "blocks": 15,
+        "old_classification": "stagnating",
+        "classification": "undetermined",
+        "reason": "insufficient history",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": 7.414234957876954,
+        "analysis_end_ps": 15.0,
+        "analysis_lag_ps": 0.0
+      },
+      {
+        "time_ps": 20.0,
+        "blocks": 20,
+        "old_classification": "stagnating",
+        "classification": "undetermined",
+        "reason": "insufficient history",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": 7.684284960089957,
+        "analysis_end_ps": 20.0,
+        "analysis_lag_ps": 0.0
+      },
+      {
+        "time_ps": 25.0,
+        "blocks": 25,
+        "old_classification": "stagnating",
+        "classification": "undetermined",
+        "reason": "insufficient history",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": 7.068743554199608,
+        "analysis_end_ps": 25.0,
+        "analysis_lag_ps": 0.0
+      },
+      {
+        "time_ps": 30.0,
+        "blocks": 30,
+        "old_classification": "near_target",
+        "classification": "undetermined",
+        "reason": "insufficient history",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": 5.892530121077973,
+        "analysis_end_ps": 30.0,
+        "analysis_lag_ps": 0.0
+      },
+      {
+        "time_ps": 35.0,
+        "blocks": 35,
+        "old_classification": "near_target",
+        "classification": "near_target",
+        "reason": "recent mean within temperature band; not a convergence decision",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": 4.303064361749037,
+        "analysis_end_ps": 35.0,
+        "analysis_lag_ps": 0.0
+      },
+      {
+        "time_ps": 40.0,
+        "blocks": 40,
+        "old_classification": "near_target",
+        "classification": "near_target",
+        "reason": "recent mean within temperature band; not a convergence decision",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": 1.8143307731498055,
+        "analysis_end_ps": 40.0,
+        "analysis_lag_ps": 0.0
+      },
+      {
+        "time_ps": 45.0,
+        "blocks": 45,
+        "old_classification": "near_target",
+        "classification": "near_target",
+        "reason": "recent mean within temperature band; not a convergence decision",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": 0.178390090199332,
+        "analysis_end_ps": 45.0,
+        "analysis_lag_ps": 0.0
+      }
+    ]
+  },
+  "simulations/test36/thermalization/standard": {
+    "sources": [
+      "simulations/test36/thermalization/standard/adaptive/workflow_history.json",
+      "simulations/test36/thermalization/standard/pilot/workflow_history.json"
+    ],
+    "results": [
+      {
+        "time_ps": 20.0,
+        "blocks": 5,
+        "old_classification": null,
+        "classification": "undetermined",
+        "reason": "insufficient history",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": 123.55275180276007,
+        "analysis_end_ps": 20.0,
+        "analysis_lag_ps": 0.0
+      },
+      {
+        "time_ps": 30.0,
+        "blocks": 7,
+        "old_classification": "approaching",
+        "classification": "undetermined",
+        "reason": "insufficient history",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": 91.79232581462068,
+        "analysis_end_ps": 28.0,
+        "analysis_lag_ps": 2.0
+      },
+      {
+        "time_ps": 40.0,
+        "blocks": 10,
+        "old_classification": "approaching",
+        "classification": "approaching",
+        "reason": "two-window signed imbalance trend",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": 57.97024602776569,
+        "error_rate_K_ps": -3.2994696216571913,
+        "rate_ci_approx": [
+          -3.970876846731014,
+          -2.6280623965833687
+        ],
+        "short_rate_K_ps": -2.311391294008317,
+        "short_rate_ci_approx": [
+          -2.8374595752900973,
+          -1.7853230127265372
+        ],
+        "fit": {
+          "aicc": {
+            "constant": 78.7632248450187,
+            "linear": 49.22847628493625,
+            "exponential": 27.16843573010228
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 26.613888599431885,
+          "amplitude_K": 162.9364764369137,
+          "log_tau_se": 0.019094113109993212,
+          "residual_lag1": 0.17041070892509952,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            25.467473871785362,
+            27.811909023598663
+          ]
+        },
+        "recent_fit": {
+          "aicc": {
+            "constant": 78.7632248450187,
+            "linear": 49.22847628493625,
+            "exponential": 27.16843573010228
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 26.613888599431885,
+          "amplitude_K": 162.9364764369137,
+          "log_tau_se": 0.019094113109993212,
+          "residual_lag1": 0.17041070892509952,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            25.467473871785362,
+            27.811909023598663
+          ]
+        },
+        "tau_window_ratio": 1.0,
+        "tau_status": "candidate_only",
+        "tau_rejection_reasons": [
+          "two distinct fitting windows not available"
+        ],
+        "analysis_end_ps": 40.0,
+        "analysis_lag_ps": 0.0
+      },
+      {
+        "time_ps": 50.0,
+        "blocks": 12,
+        "old_classification": "approaching",
+        "classification": "approaching",
+        "reason": "two-window signed imbalance trend",
+        "tau_ps": 27.274882944278065,
+        "remaining_ps": 56.85045862591347,
+        "recent_error_K": 43.255202548018715,
+        "error_rate_K_ps": -2.400744076975801,
+        "rate_ci_approx": [
+          -2.8885196475407464,
+          -1.9129685064108553
+        ],
+        "short_rate_K_ps": -1.4213357309291454,
+        "short_rate_ci_approx": [
+          -1.9506296256045221,
+          -0.8920418362537688
+        ],
+        "fit": {
+          "aicc": {
+            "constant": 94.36403207893731,
+            "linear": 63.01472894480288,
+            "exponential": 28.517773817797842
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 26.830154259696695,
+          "amplitude_K": 162.60295320279096,
+          "log_tau_se": 0.016931281000239967,
+          "residual_lag1": 0.15258927138610806,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            25.836834536001373,
+            27.8616630298136
+          ]
+        },
+        "recent_fit": {
+          "aicc": {
+            "constant": 72.42552652028895,
+            "linear": 43.49581322609412,
+            "exponential": 25.411081763986942
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 27.274882944278065,
+          "amplitude_K": 119.78705762430204,
+          "log_tau_se": 0.02823908761414835,
+          "residual_lag1": 0.24669982778269994,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            25.555352533564324,
+            29.110114550249666
+          ]
+        },
+        "tau_window_ratio": 1.0165757036011316,
+        "tau_status": "supported_advisory",
+        "tau_rejection_reasons": [],
+        "analysis_end_ps": 48.0,
+        "analysis_lag_ps": 2.0
+      },
+      {
+        "time_ps": 60.0,
+        "blocks": 15,
+        "old_classification": "stagnating",
+        "classification": "slowly_approaching",
+        "reason": "two-window signed imbalance trend",
+        "tau_ps": 32.20484331577299,
+        "remaining_ps": 60.653183083167676,
+        "recent_error_K": 32.87767501277092,
+        "error_rate_K_ps": -1.2938471143530759,
+        "rate_ci_approx": [
+          -1.7852393784980265,
+          -0.8024548502081253
+        ],
+        "short_rate_K_ps": -0.5214189572186994,
+        "short_rate_ci_approx": [
+          -0.7638911430392988,
+          -0.27894677139809987
+        ],
+        "fit": {
+          "aicc": {
+            "constant": 116.92169096636071,
+            "linear": 86.34107336630574,
+            "exponential": 46.95076324050938
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 28.060892085422353,
+          "amplitude_K": 160.58089281817425,
+          "log_tau_se": 0.040484140250909496,
+          "residual_lag1": 0.5937506282579198,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            25.7109301346195,
+            30.625638998935884
+          ]
+        },
+        "recent_fit": {
+          "aicc": {
+            "constant": 60.93568822919746,
+            "linear": 43.740510381340755,
+            "exponential": 33.59708985101503
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 32.20484331577299,
+          "amplitude_K": 74.33976298631322,
+          "log_tau_se": 0.10040554421003989,
+          "residual_lag1": 0.5701136115421788,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            25.548567655906382,
+            40.59530643604268
+          ]
+        },
+        "tau_window_ratio": 1.147677102272291,
+        "tau_status": "supported_advisory",
+        "tau_rejection_reasons": [],
+        "analysis_end_ps": 60.0,
+        "analysis_lag_ps": 0.0
+      },
+      {
+        "time_ps": 70.0,
+        "blocks": 17,
+        "old_classification": "stagnating",
+        "classification": "slowly_approaching",
+        "reason": "two-window signed imbalance trend",
+        "tau_ps": 39.46828402286056,
+        "remaining_ps": 65.57435268514877,
+        "recent_error_K": 27.70341635350194,
+        "error_rate_K_ps": -0.8692964369623376,
+        "rate_ci_approx": [
+          -1.0876728137343983,
+          -0.6509200601902769
+        ],
+        "short_rate_K_ps": -0.890426688223644,
+        "short_rate_ci_approx": [
+          -0.9354740409439731,
+          -0.8453793355033149
+        ],
+        "fit": {
+          "aicc": {
+            "constant": 132.1471172418859,
+            "linear": 99.55956751846543,
+            "exponential": 52.698837211086335
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 28.48366686827364,
+          "amplitude_K": 159.8521078262654,
+          "log_tau_se": 0.04172078741943087,
+          "residual_lag1": 0.662056934584353,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            26.060091355338383,
+            31.13263369648901
+          ]
+        },
+        "recent_fit": {
+          "aicc": {
+            "constant": 52.487153100951275,
+            "linear": 30.44952259210476,
+            "exponential": 25.43500744473878
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 39.46828402286056,
+          "amplitude_K": 53.639044263883044,
+          "log_tau_se": 0.07269995420627183,
+          "residual_lag1": 0.20960348538889578,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            33.376465245202084,
+            46.67197177008187
+          ]
+        },
+        "tau_window_ratio": 1.3856461741877084,
+        "tau_status": "supported_advisory",
+        "tau_rejection_reasons": [],
+        "analysis_end_ps": 68.0,
+        "analysis_lag_ps": 2.0
+      },
+      {
+        "time_ps": 80.0,
+        "blocks": 20,
+        "old_classification": "stagnating",
+        "classification": "slowly_approaching",
+        "reason": "two-window signed imbalance trend",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": 16.771647924441982,
+        "error_rate_K_ps": -0.7721673104249339,
+        "rate_ci_approx": [
+          -0.8847455029157728,
+          -0.659589117934095
+        ],
+        "short_rate_K_ps": -0.8158278886842113,
+        "short_rate_ci_approx": [
+          -1.0928929632921252,
+          -0.5387628140762974
+        ],
+        "fit": {
+          "aicc": {
+            "constant": 155.3939311583475,
+            "linear": 118.1062331881777,
+            "exponential": 57.034536802969285
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 28.505683776476488,
+          "amplitude_K": 159.81189015401668,
+          "log_tau_se": 0.037239414750605375,
+          "residual_lag1": 0.6395840544619513,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            26.36049244353511,
+            30.825448701500182
+          ]
+        },
+        "recent_fit": {
+          "aicc": {
+            "constant": 49.690354818272546,
+            "linear": 19.36952434635131,
+            "exponential": 28.848414255245178
+          },
+          "best_model": "linear",
+          "tau_candidate_ps": 34.024575583723845,
+          "amplitude_K": 40.00135614450935,
+          "log_tau_se": 0.14399020811864716,
+          "residual_lag1": 0.5880489477373844,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            24.411175981763137,
+            47.42384162554884
+          ]
+        },
+        "tau_window_ratio": 1.1936067154369288,
+        "tau_status": "candidate_only",
+        "tau_rejection_reasons": [
+          "recent fit fails model or residual checks"
+        ],
+        "analysis_end_ps": 80.0,
+        "analysis_lag_ps": 0.0
+      }
+    ]
+  },
+  "simulations/test38/thermalization/standard": {
+    "sources": [
+      "simulations/test38/thermalization/standard/adaptive/workflow_history.json",
+      "simulations/test38/thermalization/standard/pilot/workflow_history.json"
+    ],
+    "results": [
+      {
+        "time_ps": 20.0,
+        "blocks": 5,
+        "old_classification": null,
+        "classification": "undetermined",
+        "reason": "insufficient history",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": -31.661049385136685,
+        "analysis_end_ps": 20.0,
+        "analysis_lag_ps": 0.0
+      },
+      {
+        "time_ps": 30.0,
+        "blocks": 7,
+        "old_classification": "stagnating",
+        "classification": "undetermined",
+        "reason": "insufficient history",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": -25.273021879350665,
+        "analysis_end_ps": 28.0,
+        "analysis_lag_ps": 2.0
+      },
+      {
+        "time_ps": 40.0,
+        "blocks": 10,
+        "old_classification": "stagnating",
+        "classification": "slowly_approaching",
+        "reason": "two-window signed imbalance trend",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": -20.66202132295473,
+        "error_rate_K_ps": -0.5810987318307831,
+        "rate_ci_approx": [
+          -0.8354743825698088,
+          -0.3267230810917574
+        ],
+        "short_rate_K_ps": -0.2273556098322755,
+        "short_rate_ci_approx": [
+          -0.6452201720361085,
+          0.19050895237155743
+        ],
+        "fit": {
+          "aicc": {
+            "constant": 45.37420350709772,
+            "linear": 31.040591548423755,
+            "exponential": 25.403011057634966
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 41.61912072317261,
+          "amplitude_K": -38.73646439506621,
+          "log_tau_se": 0.1245069975996943,
+          "residual_lag1": 0.39355712120796893,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            31.232088477284307,
+            55.460627009616786
+          ]
+        },
+        "recent_fit": {
+          "aicc": {
+            "constant": 45.37420350709772,
+            "linear": 31.040591548423755,
+            "exponential": 25.403011057634966
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 41.61912072317261,
+          "amplitude_K": -38.73646439506621,
+          "log_tau_se": 0.1245069975996943,
+          "residual_lag1": 0.39355712120796893,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            31.232088477284307,
+            55.460627009616786
+          ]
+        },
+        "tau_window_ratio": 1.0,
+        "tau_status": "candidate_only",
+        "tau_rejection_reasons": [
+          "two distinct fitting windows not available"
+        ],
+        "analysis_end_ps": 40.0,
+        "analysis_lag_ps": 0.0
+      },
+      {
+        "time_ps": 50.0,
+        "blocks": 12,
+        "old_classification": "stagnating",
+        "classification": "slowly_approaching",
+        "reason": "two-window signed imbalance trend",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": -16.485949709735642,
+        "error_rate_K_ps": -0.4829112689687626,
+        "rate_ci_approx": [
+          -0.6182999892658158,
+          -0.3475225486717094
+        ],
+        "short_rate_K_ps": -0.5721357015333196,
+        "short_rate_ci_approx": [
+          -1.1110301059673366,
+          -0.03324129709930268
+        ],
+        "fit": {
+          "aicc": {
+            "constant": 56.73665965367773,
+            "linear": 32.0908194763098,
+            "exponential": 27.10797411084038
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 38.989146864408625,
+          "amplitude_K": -39.27281737669993,
+          "log_tau_se": 0.08470791726504677,
+          "residual_lag1": 0.2495532336758562,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            32.283049859821716,
+            47.08828874022685
+          ]
+        },
+        "recent_fit": {
+          "aicc": {
+            "constant": 41.43985887078952,
+            "linear": 25.737489212809763,
+            "exponential": 25.7337316115948
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 43.10033565394069,
+          "amplitude_K": -30.612560728476797,
+          "log_tau_se": 0.14070745856244618,
+          "residual_lag1": 0.07383640692844129,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            31.15761892467779,
+            59.62069624039993
+          ]
+        },
+        "tau_window_ratio": 1.105444440829378,
+        "tau_status": "candidate_only",
+        "tau_rejection_reasons": [
+          "recent fit fails model or residual checks"
+        ],
+        "analysis_end_ps": 48.0,
+        "analysis_lag_ps": 2.0
+      },
+      {
+        "time_ps": 60.0,
+        "blocks": 15,
+        "old_classification": "stagnating",
+        "classification": "slowly_approaching",
+        "reason": "two-window signed imbalance trend",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": -11.299844865237947,
+        "error_rate_K_ps": -0.40533709223999576,
+        "rate_ci_approx": [
+          -0.47479714887754776,
+          -0.33587703560244375
+        ],
+        "short_rate_K_ps": -0.19099525811119528,
+        "short_rate_ci_approx": [
+          -0.402688780080239,
+          0.02069826385784848
+        ],
+        "fit": {
+          "aicc": {
+            "constant": 71.64199876015155,
+            "linear": 38.20173899768813,
+            "exponential": 28.045090447643076
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 39.57582850641272,
+          "amplitude_K": -39.13649249570059,
+          "log_tau_se": 0.05337432379474165,
+          "residual_lag1": 0.1980776642969047,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            35.265682518275106,
+            44.41275739261085
+          ]
+        },
+        "recent_fit": {
+          "aicc": {
+            "constant": 37.86505570543509,
+            "linear": 21.687142472763448,
+            "exponential": 21.967426747219694
+          },
+          "best_model": "linear",
+          "tau_candidate_ps": 39.60918886783205,
+          "amplitude_K": -24.167350322023385,
+          "log_tau_se": 0.07785355190636507,
+          "residual_lag1": 0.09490146419602058,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            33.09990859294261,
+            47.39855514592269
+          ]
+        },
+        "tau_window_ratio": 1.0008429478971976,
+        "tau_status": "candidate_only",
+        "tau_rejection_reasons": [
+          "recent fit fails model or residual checks"
+        ],
+        "analysis_end_ps": 60.0,
+        "analysis_lag_ps": 0.0
+      },
+      {
+        "time_ps": 70.0,
+        "blocks": 17,
+        "old_classification": "stagnating",
+        "classification": "undetermined",
+        "reason": "two-window signed imbalance trend",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": -12.099881365105853,
+        "error_rate_K_ps": -0.20914655354833162,
+        "rate_ci_approx": [
+          -0.45279097037386185,
+          0.03449786327719859
+        ],
+        "short_rate_K_ps": 0.21732299245639472,
+        "short_rate_ci_approx": [
+          -0.40150978514081004,
+          0.8361557700535995
+        ],
+        "fit": {
+          "aicc": {
+            "constant": 79.65343192906873,
+            "linear": 54.15530355562039,
+            "exponential": 42.50515882660554
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 43.75390836193871,
+          "amplitude_K": -38.087684249126,
+          "log_tau_se": 0.0999379656673551,
+          "residual_lag1": 0.29066916971293855,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            35.35953938686181,
+            54.14110393237324
+          ]
+        },
+        "recent_fit": {
+          "aicc": {
+            "constant": 33.124392649153535,
+            "linear": 32.750766339812756,
+            "exponential": 31.87111105847729
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 59.89534080156556,
+          "amplitude_K": -18.914196663866363,
+          "log_tau_se": 0.41225551904379154,
+          "residual_lag1": 0.27293898693451596,
+          "identifiable": false,
+          "tau_ci_approx_ps": [
+            23.14863435263583,
+            154.9746648154731
+          ]
+        },
+        "tau_window_ratio": 1.3689140706266183,
+        "tau_status": "candidate_only",
+        "tau_rejection_reasons": [
+          "recent fit fails model or residual checks",
+          "approach not resolved"
+        ],
+        "analysis_end_ps": 68.0,
+        "analysis_lag_ps": 2.0
+      },
+      {
+        "time_ps": 80.0,
+        "blocks": 20,
+        "old_classification": "stagnating",
+        "classification": "departing",
+        "reason": "two-window signed imbalance trend",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": -14.718243916054018,
+        "error_rate_K_ps": 0.12393749424612359,
+        "rate_ci_approx": [
+          0.02479844012279997,
+          0.2230765483694472
+        ],
+        "short_rate_K_ps": 0.1452298822616914,
+        "short_rate_ci_approx": [
+          -0.309344490945058,
+          0.5998042554684407
+        ],
+        "fit": {
+          "aicc": {
+            "constant": 90.41707266537863,
+            "linear": 70.63692682677197,
+            "exponential": 59.89861592084481
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 53.193217047227535,
+          "amplitude_K": -36.05456268799974,
+          "log_tau_se": 0.1874500109566334,
+          "residual_lag1": 0.6887745959094387,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            35.87759584979262,
+            78.86588476217011
+          ]
+        },
+        "recent_fit": {
+          "aicc": {
+            "constant": 23.66477494784802,
+            "linear": 23.843381726693334,
+            "exponential": 28.147626074637003
+          },
+          "best_model": "constant",
+          "tau_candidate_ps": 3599.9992148571314,
+          "amplitude_K": -13.069489103368936,
+          "log_tau_se": 23.050028346142618,
+          "residual_lag1": 0.48827639234897585,
+          "identifiable": false,
+          "tau_ci_approx_ps": null
+        },
+        "tau_window_ratio": 67.6777870317728,
+        "tau_status": "candidate_only",
+        "tau_rejection_reasons": [
+          "recent fit fails model or residual checks",
+          "window-dependent timescale",
+          "approach not resolved"
+        ],
+        "analysis_end_ps": 80.0,
+        "analysis_lag_ps": 0.0
+      },
+      {
+        "time_ps": 90.0,
+        "blocks": 22,
+        "old_classification": "stagnating",
+        "classification": "undetermined",
+        "reason": "two-window signed imbalance trend",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": -14.53204555265479,
+        "error_rate_K_ps": 0.10185348229800749,
+        "rate_ci_approx": [
+          -0.001847878502265865,
+          0.20555484309828084
+        ],
+        "short_rate_K_ps": -0.13708307210687687,
+        "short_rate_ci_approx": [
+          -0.28276874642704697,
+          0.008602602213293203
+        ],
+        "fit": {
+          "aicc": {
+            "constant": 75.72659166214383,
+            "linear": 62.644560012620005,
+            "exponential": 57.722777470514835
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 75.97895671462788,
+          "amplitude_K": -26.768948066872525,
+          "log_tau_se": 0.24661012312470626,
+          "residual_lag1": 0.6152012069319044,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            45.25656640739197,
+            127.55722145329165
+          ]
+        },
+        "recent_fit": {
+          "aicc": {
+            "constant": 22.73955417085295,
+            "linear": 24.154674814866716,
+            "exponential": 27.208236607924032
+          },
+          "best_model": "constant",
+          "tau_candidate_ps": 3599.999547511912,
+          "amplitude_K": -13.37874916783757,
+          "log_tau_se": 20.05597105633255,
+          "residual_lag1": 0.44642613538665216,
+          "identifiable": false,
+          "tau_ci_approx_ps": null
+        },
+        "tau_window_ratio": 47.38153435079769,
+        "tau_status": "candidate_only",
+        "tau_rejection_reasons": [
+          "recent fit fails model or residual checks",
+          "window-dependent timescale",
+          "approach not resolved"
+        ],
+        "analysis_end_ps": 88.0,
+        "analysis_lag_ps": 2.0
+      },
+      {
+        "time_ps": 100.0,
+        "blocks": 25,
+        "old_classification": "stagnating",
+        "classification": "undetermined",
+        "reason": "two-window signed imbalance trend",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": -13.316726291673467,
+        "error_rate_K_ps": -0.046790734077303234,
+        "rate_ci_approx": [
+          -0.17202203993936288,
+          0.0784405717847564
+        ],
+        "short_rate_K_ps": -0.0932791807805213,
+        "short_rate_ci_approx": [
+          -0.456715402911559,
+          0.2701570413505163
+        ],
+        "fit": {
+          "aicc": {
+            "constant": 59.05187452857788,
+            "linear": 54.60035947802916,
+            "exponential": 53.455089954715774
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 142.5184648887901,
+          "amplitude_K": -19.300021074681336,
+          "log_tau_se": 0.3299727467112955,
+          "residual_lag1": 0.628222416324108,
+          "identifiable": false,
+          "tau_ci_approx_ps": [
+            71.2521185852498,
+            285.065388055171
+          ]
+        },
+        "recent_fit": {
+          "aicc": {
+            "constant": 18.086415335599185,
+            "linear": 21.49621810015929,
+            "exponential": 21.547552006669648
+          },
+          "best_model": "constant",
+          "tau_candidate_ps": 317.47219527555876,
+          "amplitude_K": -14.82608257158424,
+          "log_tau_se": 1.2382439519777708,
+          "residual_lag1": -0.2901332448003907,
+          "identifiable": false,
+          "tau_ci_approx_ps": [
+            18.26514441963607,
+            5518.083649244461
+          ]
+        },
+        "tau_window_ratio": 2.2275864080018573,
+        "tau_status": "candidate_only",
+        "tau_rejection_reasons": [
+          "wide-window fit fails model or residual checks",
+          "recent fit fails model or residual checks",
+          "window-dependent timescale",
+          "approach not resolved"
+        ],
+        "analysis_end_ps": 100.0,
+        "analysis_lag_ps": 0.0
+      },
+      {
+        "time_ps": 110.0,
+        "blocks": 27,
+        "old_classification": "stagnating",
+        "classification": "slowly_approaching",
+        "reason": "two-window signed imbalance trend",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": -13.25913115842942,
+        "error_rate_K_ps": -0.07339259925418883,
+        "rate_ci_approx": [
+          -0.14110717832380287,
+          -0.005678020184574778
+        ],
+        "short_rate_K_ps": -0.07062012354475339,
+        "short_rate_ci_approx": [
+          -0.4624532795847473,
+          0.3212130324952405
+        ],
+        "fit": {
+          "aicc": {
+            "constant": 48.36918999591698,
+            "linear": 48.86888735259038,
+            "exponential": 48.688305994529095
+          },
+          "best_model": "constant",
+          "tau_candidate_ps": 308.26084645609905,
+          "amplitude_K": -15.895666776316759,
+          "log_tau_se": 0.7724192514670678,
+          "residual_lag1": 0.5559583633478017,
+          "identifiable": false,
+          "tau_ci_approx_ps": [
+            60.83429539351619,
+            1562.0259730658202
+          ]
+        },
+        "recent_fit": {
+          "aicc": {
+            "constant": 13.448300122145982,
+            "linear": 13.757688812873704,
+            "exponential": 13.63767581376992
+          },
+          "best_model": "constant",
+          "tau_candidate_ps": 184.8194898065792,
+          "amplitude_K": -15.286774546832136,
+          "log_tau_se": 0.3828007483309844,
+          "residual_lag1": -0.22115725682316512,
+          "identifiable": false,
+          "tau_ci_approx_ps": [
+            76.45019701555354,
+            446.8038690000348
+          ]
+        },
+        "tau_window_ratio": 1.667902269282888,
+        "tau_status": "candidate_only",
+        "tau_rejection_reasons": [
+          "wide-window fit fails model or residual checks",
+          "recent fit fails model or residual checks"
+        ],
+        "analysis_end_ps": 108.0,
+        "analysis_lag_ps": 2.0
+      },
+      {
+        "time_ps": 120.0,
+        "blocks": 30,
+        "old_classification": "stagnating",
+        "classification": "stagnating",
+        "reason": "two-window signed imbalance trend",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": -12.731049623268666,
+        "error_rate_K_ps": -0.04521929896232327,
+        "rate_ci_approx": [
+          -0.1053046132507864,
+          0.014866015326139861
+        ],
+        "short_rate_K_ps": -0.09675607678214643,
+        "short_rate_ci_approx": [
+          -0.30842949339898007,
+          0.11491733983468724
+        ],
+        "fit": {
+          "aicc": {
+            "constant": 31.29176507987997,
+            "linear": 33.799713502491514,
+            "exponential": 34.191249216841165
+          },
+          "best_model": "constant",
+          "tau_candidate_ps": 7599.998632017172,
+          "amplitude_K": -13.080820493739463,
+          "log_tau_se": 12.011731224773103,
+          "residual_lag1": 0.409271252215758,
+          "identifiable": false,
+          "tau_ci_approx_ps": null
+        },
+        "recent_fit": {
+          "aicc": {
+            "constant": 10.011774077150012,
+            "linear": 12.366202109414113,
+            "exponential": 12.399261301275333
+          },
+          "best_model": "constant",
+          "tau_candidate_ps": 292.56158057623315,
+          "amplitude_K": -13.839850356738108,
+          "log_tau_se": 0.5920628443123852,
+          "residual_lag1": 0.1001798445400742,
+          "identifiable": false,
+          "tau_ci_approx_ps": [
+            74.69221047166631,
+            1145.933128618978
+          ]
+        },
+        "tau_window_ratio": 25.977432228278623,
+        "tau_status": "candidate_only",
+        "tau_rejection_reasons": [
+          "wide-window fit fails model or residual checks",
+          "recent fit fails model or residual checks",
+          "window-dependent timescale",
+          "approach not resolved"
+        ],
+        "analysis_end_ps": 120.0,
+        "analysis_lag_ps": 0.0
+      },
+      {
+        "time_ps": 130.0,
+        "blocks": 32,
+        "old_classification": "stagnating",
+        "classification": "undetermined",
+        "reason": "two-window signed imbalance trend",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": -14.555755555346115,
+        "error_rate_K_ps": 0.08676139630813366,
+        "rate_ci_approx": [
+          -0.0878297077457973,
+          0.26135250036206464
+        ],
+        "short_rate_K_ps": 0.3812065190503876,
+        "short_rate_ci_approx": [
+          -0.04177170894302601,
+          0.8041847470438013
+        ],
+        "fit": {
+          "aicc": {
+            "constant": 38.77174367648982,
+            "linear": 39.1131241849087,
+            "exponential": 41.81008805264288
+          },
+          "best_model": "constant",
+          "tau_candidate_ps": 7599.99813490478,
+          "amplitude_K": -13.677315148965521,
+          "log_tau_se": 20.703258145326632,
+          "residual_lag1": 0.4205305663578072,
+          "identifiable": false,
+          "tau_ci_approx_ps": null
+        },
+        "recent_fit": {
+          "aicc": {
+            "constant": 22.431434649163837,
+            "linear": 24.65024704031835,
+            "exponential": 26.885332224772004
+          },
+          "best_model": "constant",
+          "tau_candidate_ps": 3599.999526049672,
+          "amplitude_K": -13.973751010495862,
+          "log_tau_se": 25.75974471608713,
+          "residual_lag1": 0.37522500686146154,
+          "identifiable": false,
+          "tau_ci_approx_ps": null
+        },
+        "tau_window_ratio": 2.111110870962908,
+        "tau_status": "candidate_only",
+        "tau_rejection_reasons": [
+          "wide-window fit fails model or residual checks",
+          "recent fit fails model or residual checks",
+          "window-dependent timescale",
+          "approach not resolved"
+        ],
+        "analysis_end_ps": 128.0,
+        "analysis_lag_ps": 2.0
+      },
+      {
+        "time_ps": 140.0,
+        "blocks": 35,
+        "old_classification": "stagnating",
+        "classification": "slowly_approaching",
+        "reason": "recent approach resolved; long-window trend still inconclusive",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": -12.343008616878114,
+        "error_rate_K_ps": -0.1291568630805705,
+        "rate_ci_approx": [
+          -0.37795572890731455,
+          0.11964200274617354
+        ],
+        "short_rate_K_ps": -0.8475252291355138,
+        "short_rate_ci_approx": [
+          -1.1537133136389899,
+          -0.5413371446320376
+        ],
+        "fit": {
+          "aicc": {
+            "constant": 48.285418882915664,
+            "linear": 47.86590939847685,
+            "exponential": 48.052859166878356
+          },
+          "best_model": "linear",
+          "tau_candidate_ps": 282.4748013824746,
+          "amplitude_K": -15.14145132655778,
+          "log_tau_se": 0.8657534650199737,
+          "residual_lag1": 0.31780648565148567,
+          "identifiable": false,
+          "tau_ci_approx_ps": [
+            45.8194563425636,
+            1741.4439145570211
+          ]
+        },
+        "recent_fit": {
+          "aicc": {
+            "constant": 31.465299344154335,
+            "linear": 33.91574509560638,
+            "exponential": 34.184449119793975
+          },
+          "best_model": "constant",
+          "tau_candidate_ps": 112.15599022456998,
+          "amplitude_K": -14.654530281324297,
+          "log_tau_se": 1.0642011373592462,
+          "residual_lag1": 0.43836036703854403,
+          "identifiable": false,
+          "tau_ci_approx_ps": [
+            9.639203193163311,
+            1304.9798713835162
+          ]
+        },
+        "tau_window_ratio": 2.5185886265804904,
+        "tau_status": "candidate_only",
+        "tau_rejection_reasons": [
+          "wide-window fit fails model or residual checks",
+          "recent fit fails model or residual checks",
+          "window-dependent timescale"
+        ],
+        "analysis_end_ps": 140.0,
+        "analysis_lag_ps": 0.0
+      },
+      {
+        "time_ps": 150.0,
+        "blocks": 37,
+        "old_classification": "near_target",
+        "classification": "undetermined",
+        "reason": "target crossing in trend window",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": -5.139155418469374,
+        "analysis_end_ps": 148.0,
+        "analysis_lag_ps": 2.0
+      },
+      {
+        "time_ps": 160.0,
+        "blocks": 40,
+        "old_classification": "near_target",
+        "classification": "near_target",
+        "reason": "recent mean within temperature band; not a convergence decision",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": 0.3271915103620472,
+        "analysis_end_ps": 160.0,
+        "analysis_lag_ps": 0.0
+      }
+    ]
+  },
+  "simulations/test40/thermalization/standard": {
+    "sources": [
+      "simulations/test40/thermalization/standard/adaptive/workflow_history.json",
+      "simulations/test40/thermalization/standard/pilot/workflow_history.json"
+    ],
+    "results": [
+      {
+        "time_ps": 20.0,
+        "blocks": 5,
+        "old_classification": null,
+        "classification": "undetermined",
+        "reason": "insufficient history",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": 167.89207815864808,
+        "analysis_end_ps": 20.0,
+        "analysis_lag_ps": 0.0
+      },
+      {
+        "time_ps": 30.0,
+        "blocks": 7,
+        "old_classification": "approaching",
+        "classification": "undetermined",
+        "reason": "insufficient history",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": 149.43895056685943,
+        "analysis_end_ps": 28.0,
+        "analysis_lag_ps": 2.0
+      },
+      {
+        "time_ps": 40.0,
+        "blocks": 10,
+        "old_classification": "approaching",
+        "classification": "approaching",
+        "reason": "two-window signed imbalance trend",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": 127.21852501346686,
+        "error_rate_K_ps": -2.0172424131739133,
+        "rate_ci_approx": [
+          -2.2539891056301533,
+          -1.7804957207176733
+        ],
+        "short_rate_K_ps": -1.5145959041653718,
+        "short_rate_ci_approx": [
+          -1.5701084150575917,
+          -1.459083393273152
+        ],
+        "fit": {
+          "aicc": {
+            "constant": 68.70116823834266,
+            "linear": 29.043139981912706,
+            "exponential": 12.081306042500467
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 72.38843838834748,
+          "amplitude_K": 186.83645042531896,
+          "log_tau_se": 0.020444108081721448,
+          "residual_lag1": 0.652066993169668,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            69.05493851122147,
+            75.88285682785832
+          ]
+        },
+        "recent_fit": {
+          "aicc": {
+            "constant": 68.70116823834266,
+            "linear": 29.043139981912706,
+            "exponential": 12.081306042500467
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 72.38843838834748,
+          "amplitude_K": 186.83645042531896,
+          "log_tau_se": 0.020444108081721448,
+          "residual_lag1": 0.652066993169668,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            69.05493851122147,
+            75.88285682785832
+          ]
+        },
+        "tau_window_ratio": 1.0,
+        "tau_status": "candidate_only",
+        "tau_rejection_reasons": [
+          "two distinct fitting windows not available"
+        ],
+        "analysis_end_ps": 40.0,
+        "analysis_lag_ps": 0.0
+      },
+      {
+        "time_ps": 50.0,
+        "blocks": 12,
+        "old_classification": "approaching",
+        "classification": "approaching",
+        "reason": "two-window signed imbalance trend",
+        "tau_ps": 72.61163933212015,
+        "remaining_ps": 225.16109260595601,
+        "recent_error_K": 114.1915185716382,
+        "error_rate_K_ps": -1.8043647812496995,
+        "rate_ci_approx": [
+          -1.9642510889116487,
+          -1.6444784735877502
+        ],
+        "short_rate_K_ps": -1.6677582626060095,
+        "short_rate_ci_approx": [
+          -1.8180666141912738,
+          -1.5174499110207451
+        ],
+        "fit": {
+          "aicc": {
+            "constant": 84.30360510189512,
+            "linear": 33.42209553613492,
+            "exponential": 10.760129056313218
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 71.81944510310707,
+          "amplitude_K": 187.03254924097962,
+          "log_tau_se": 0.011130167294450979,
+          "residual_lag1": 0.3707813054395589,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            70.06025828397196,
+            73.62280444373181
+          ]
+        },
+        "recent_fit": {
+          "aicc": {
+            "constant": 66.43307464591724,
+            "linear": 23.184832207209734,
+            "exponential": 12.498700983714274
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 72.61163933212015,
+          "amplitude_K": 166.80006268145198,
+          "log_tau_se": 0.01575073663340311,
+          "residual_lag1": 0.3112792934320291,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            70.0216140514956,
+            75.29746690243971
+          ]
+        },
+        "tau_window_ratio": 1.0110303585313944,
+        "tau_status": "supported_advisory",
+        "tau_rejection_reasons": [],
+        "analysis_end_ps": 48.0,
+        "analysis_lag_ps": 2.0
+      },
+      {
+        "time_ps": 60.0,
+        "blocks": 15,
+        "old_classification": "approaching",
+        "classification": "approaching",
+        "reason": "two-window signed imbalance trend",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": 93.76374268752733,
+        "error_rate_K_ps": -1.639055518141386,
+        "rate_ci_approx": [
+          -1.6918756831947803,
+          -1.5862353530879916
+        ],
+        "short_rate_K_ps": -1.5529926436449515,
+        "short_rate_ci_approx": [
+          -1.7704388514425844,
+          -1.3355464358473186
+        ],
+        "fit": {
+          "aicc": {
+            "constant": 109.08400181375296,
+            "linear": 40.95886403741672,
+            "exponential": 21.294316685439107
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 69.58389608407316,
+          "amplitude_K": 188.01959561601223,
+          "log_tau_se": 0.01859149641517647,
+          "residual_lag1": 0.5677736199577786,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            66.844476598934,
+            72.4355824235193
+          ]
+        },
+        "recent_fit": {
+          "aicc": {
+            "constant": 64.45438318353473,
+            "linear": 10.524840691670073,
+            "exponential": 21.643760078318017
+          },
+          "best_model": "linear",
+          "tau_candidate_ps": 67.82099136633282,
+          "amplitude_K": 142.05328373023843,
+          "log_tau_se": 0.0398906740564931,
+          "residual_lag1": 0.5039343488935789,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            61.86061412565407,
+            74.3556612704992
+          ]
+        },
+        "tau_window_ratio": 1.0259934967364024,
+        "tau_status": "candidate_only",
+        "tau_rejection_reasons": [
+          "recent fit fails model or residual checks"
+        ],
+        "analysis_end_ps": 60.0,
+        "analysis_lag_ps": 0.0
+      },
+      {
+        "time_ps": 70.0,
+        "blocks": 17,
+        "old_classification": "approaching",
+        "classification": "approaching",
+        "reason": "two-window signed imbalance trend",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": 80.56133567802895,
+        "error_rate_K_ps": -1.6646861330949596,
+        "rate_ci_approx": [
+          -1.699310876846646,
+          -1.6300613893432732
+        ],
+        "short_rate_K_ps": -1.556470181174516,
+        "short_rate_ci_approx": [
+          -1.7483726989396537,
+          -1.3645676634093784
+        ],
+        "fit": {
+          "aicc": {
+            "constant": 126.37502718717614,
+            "linear": 45.276671581306815,
+            "exponential": 37.80535310273752
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 67.48298979893755,
+          "amplitude_K": 189.16478011200888,
+          "log_tau_se": 0.02727573793664418,
+          "residual_lag1": 0.7254547788229155,
+          "identifiable": false,
+          "tau_ci_approx_ps": [
+            63.67160513347713,
+            71.52252409306925
+          ]
+        },
+        "recent_fit": {
+          "aicc": {
+            "constant": 64.76210333359992,
+            "linear": 9.913834456269225,
+            "exponential": 20.86594977978347
+          },
+          "best_model": "linear",
+          "tau_candidate_ps": 58.80528599509973,
+          "amplitude_K": 129.7891006298138,
+          "log_tau_se": 0.03849495571685994,
+          "residual_lag1": 0.11594238133762105,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            53.81015595115841,
+            64.26410776627806
+          ]
+        },
+        "tau_window_ratio": 1.1475667307282706,
+        "tau_status": "candidate_only",
+        "tau_rejection_reasons": [
+          "wide-window fit fails model or residual checks",
+          "recent fit fails model or residual checks"
+        ],
+        "analysis_end_ps": 68.0,
+        "analysis_lag_ps": 2.0
+      },
+      {
+        "time_ps": 80.0,
+        "blocks": 20,
+        "old_classification": "stagnating",
+        "classification": "slowly_approaching",
+        "reason": "two-window signed imbalance trend",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": 65.69560433053807,
+        "error_rate_K_ps": -1.3508280810134226,
+        "rate_ci_approx": [
+          -1.578629605761261,
+          -1.1230265562655841
+        ],
+        "short_rate_K_ps": -0.8200457881566442,
+        "short_rate_ci_approx": [
+          -1.1218098737496842,
+          -0.5182817025636042
+        ],
+        "fit": {
+          "aicc": {
+            "constant": 151.57187899431597,
+            "linear": 68.75879927544361,
+            "exponential": 43.70904548924847
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 66.50308163120046,
+          "amplitude_K": 189.77149285104397,
+          "log_tau_se": 0.02324440431964317,
+          "residual_lag1": 0.7378587571524059,
+          "identifiable": false,
+          "tau_ci_approx_ps": [
+            63.333448731024376,
+            69.83134433795072
+          ]
+        },
+        "recent_fit": {
+          "aicc": {
+            "constant": 60.832158718197626,
+            "linear": 29.06283388778727,
+            "exponential": 20.245232739270612
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 58.06085807326077,
+          "amplitude_K": 106.59174113111241,
+          "log_tau_se": 0.04060259861198756,
+          "residual_lag1": 0.0414118116113222,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            52.87136972217742,
+            63.7597107454794
+          ]
+        },
+        "tau_window_ratio": 1.1454030105322823,
+        "tau_status": "candidate_only",
+        "tau_rejection_reasons": [
+          "wide-window fit fails model or residual checks"
+        ],
+        "analysis_end_ps": 80.0,
+        "analysis_lag_ps": 0.0
+      },
+      {
+        "time_ps": 90.0,
+        "blocks": 22,
+        "old_classification": "stagnating",
+        "classification": "slowly_approaching",
+        "reason": "two-window signed imbalance trend",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": 59.53087612820186,
+        "error_rate_K_ps": -1.068637391718786,
+        "rate_ci_approx": [
+          -1.2859828053649336,
+          -0.8512919780726382
+        ],
+        "short_rate_K_ps": -0.6877696911844967,
+        "short_rate_ci_approx": [
+          -0.7922828877205502,
+          -0.5832564946484432
+        ],
+        "fit": {
+          "aicc": {
+            "constant": 147.3142478439829,
+            "linear": 71.31631955301926,
+            "exponential": 41.398454444132504
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 65.55483345070274,
+          "amplitude_K": 169.61804092429256,
+          "log_tau_se": 0.020818185101714556,
+          "residual_lag1": 0.7054685662510863,
+          "identifiable": false,
+          "tau_ci_approx_ps": [
+            62.74943414904269,
+            68.48565643703
+          ]
+        },
+        "recent_fit": {
+          "aicc": {
+            "constant": 56.314371270443054,
+            "linear": 29.242091063444043,
+            "exponential": 21.941713219030945
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 64.00503822983563,
+          "amplitude_K": 91.29122129431379,
+          "log_tau_se": 0.054185260283899035,
+          "residual_lag1": 0.4843808341592556,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            56.48699125284644,
+            72.52368780743454
+          ]
+        },
+        "tau_window_ratio": 1.0242136441712908,
+        "tau_status": "candidate_only",
+        "tau_rejection_reasons": [
+          "wide-window fit fails model or residual checks"
+        ],
+        "analysis_end_ps": 88.0,
+        "analysis_lag_ps": 2.0
+      },
+      {
+        "time_ps": 100.0,
+        "blocks": 25,
+        "old_classification": "stagnating",
+        "classification": "slowly_approaching",
+        "reason": "two-window signed imbalance trend",
+        "tau_ps": 81.54873342239304,
+        "remaining_ps": 190.1697000264083,
+        "recent_error_K": 51.491360975226925,
+        "error_rate_K_ps": -0.7136218421871584,
+        "rate_ci_approx": [
+          -0.7933889332994237,
+          -0.6338547510748931
+        ],
+        "short_rate_K_ps": -0.6285083613526816,
+        "short_rate_ci_approx": [
+          -0.6859999026177028,
+          -0.5710168200876604
+        ],
+        "fit": {
+          "aicc": {
+            "constant": 140.42489057241448,
+            "linear": 76.03542986369399,
+            "exponential": 40.22436658474492
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 64.7937060908039,
+          "amplitude_K": 142.73222760270414,
+          "log_tau_se": 0.025483415063266998,
+          "residual_lag1": 0.6733236382993132,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            61.41596404217199,
+            68.35721647385877
+          ]
+        },
+        "recent_fit": {
+          "aicc": {
+            "constant": 47.951455180523894,
+            "linear": 10.629954801345994,
+            "exponential": 5.332295530024186
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 81.54873342239304,
+          "amplitude_K": 72.342923067376,
+          "log_tau_se": 0.024444861239740188,
+          "residual_lag1": -0.4802308236564129,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            77.07899819774713,
+            86.27766419246086
+          ]
+        },
+        "tau_window_ratio": 1.2585903530214515,
+        "tau_status": "supported_advisory",
+        "tau_rejection_reasons": [],
+        "analysis_end_ps": 100.0,
+        "analysis_lag_ps": 0.0
+      },
+      {
+        "time_ps": 110.0,
+        "blocks": 27,
+        "old_classification": "stagnating",
+        "classification": "slowly_approaching",
+        "reason": "two-window signed imbalance trend",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": 46.55015140708614,
+        "error_rate_K_ps": -0.6477461672135542,
+        "rate_ci_approx": [
+          -0.6747080693113381,
+          -0.6207842651157702
+        ],
+        "short_rate_K_ps": -0.5996597129786646,
+        "short_rate_ci_approx": [
+          -0.6223974798122487,
+          -0.5769219461450805
+        ],
+        "fit": {
+          "aicc": {
+            "constant": 135.80395574233697,
+            "linear": 78.62282336101937,
+            "exponential": 39.49905541798144
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 64.17146999314393,
+          "amplitude_K": 127.42310404890506,
+          "log_tau_se": 0.028418613187137218,
+          "residual_lag1": 0.7129891257328905,
+          "identifiable": false,
+          "tau_ci_approx_ps": [
+            60.4522277103138,
+            68.11953367234473
+          ]
+        },
+        "recent_fit": {
+          "aicc": {
+            "constant": 45.92111111370737,
+            "linear": -0.350061076944467,
+            "exponential": -0.36152731888376977
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 81.87098255717363,
+          "amplitude_K": 65.4394074567958,
+          "log_tau_se": 0.019897884035953283,
+          "residual_lag1": -0.36596958503989696,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            78.19924727630442,
+            85.71511898565421
+          ]
+        },
+        "tau_window_ratio": 1.2758159126777167,
+        "tau_status": "candidate_only",
+        "tau_rejection_reasons": [
+          "wide-window fit fails model or residual checks",
+          "recent fit fails model or residual checks"
+        ],
+        "analysis_end_ps": 108.0,
+        "analysis_lag_ps": 2.0
+      },
+      {
+        "time_ps": 120.0,
+        "blocks": 30,
+        "old_classification": "stagnating",
+        "classification": "slowly_approaching",
+        "reason": "two-window signed imbalance trend",
+        "tau_ps": null,
+        "remaining_ps": null,
+        "recent_error_K": 40.92689852699259,
+        "error_rate_K_ps": -0.5162980950309344,
+        "rate_ci_approx": [
+          -0.6067551134634753,
+          -0.42584107659839343
+        ],
+        "short_rate_K_ps": -0.3295564075792945,
+        "short_rate_ci_approx": [
+          -0.48401348191905363,
+          -0.17509933323953536
+        ],
+        "fit": {
+          "aicc": {
+            "constant": 125.64611341562339,
+            "linear": 74.00330315100574,
+            "exponential": 44.84721870655105
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 69.17518738257364,
+          "amplitude_K": 103.06034907096155,
+          "log_tau_se": 0.042897394259607965,
+          "residual_lag1": 0.7579390447486922,
+          "identifiable": false,
+          "tau_ci_approx_ps": [
+            63.213516908525555,
+            75.69910334744877
+          ]
+        },
+        "recent_fit": {
+          "aicc": {
+            "constant": 41.62923483896511,
+            "linear": 10.970103507103325,
+            "exponential": 5.311288499067317
+          },
+          "best_model": "exponential",
+          "tau_candidate_ps": 88.29019103947152,
+          "amplitude_K": 56.17738573661958,
+          "log_tau_se": 0.0539643317089171,
+          "residual_lag1": 0.25640468398256805,
+          "identifiable": true,
+          "tau_ci_approx_ps": [
+            77.959311458698,
+            99.99008056806876
+          ]
+        },
+        "tau_window_ratio": 1.2763274575778492,
+        "tau_status": "candidate_only",
+        "tau_rejection_reasons": [
+          "wide-window fit fails model or residual checks"
+        ],
+        "analysis_end_ps": 120.0,
+        "analysis_lag_ps": 0.0
+      }
+    ]
+  }
+}

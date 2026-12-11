@@ -1,0 +1,31 @@
+# Generated and local archives
+/simulations/
+/downloads/
+/legacy_tests/
+/*.log
+/*.tar.gz
+/list
+/output
+/single_point.out
+
+# Python and editor artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+build/
+dist/
+*.egg-info/
+*.bak
+*~
+*.swp
+*.swo
+.ipynb_checkpoints/
+
+# Local credentials and configuration
+.env
+.env.*
+!.env.example
