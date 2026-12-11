@@ -1,0 +1,6 @@
+thermostat_algorithm = Berendsen
+thermostat_type = molecular
+temperature_dof = 300
+atomic_dof = 3600
+active_atoms = 1200
+active_molecules = 100

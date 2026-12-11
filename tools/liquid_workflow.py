@@ -1,7 +1,8 @@
 """Stagewise preparation, relaxation and thermalization of neutral molecular liquids.
 
 Reuses the existing Dynemol-Agent tools. No engine or controller modifications.
-Run prepare, inspect outputs, then relax, then thermalize in that order.
+Run prepare, inspect outputs, then relax, quench (optional, recommended) and
+thermalize in that order.
 """
 import argparse
 from collections import Counter
@@ -256,13 +257,46 @@ def relax(root, launcher):
                         root/'card.inpt', protocol, system_kind='periodic', launcher=launcher)
 
 
-def thermalize(root, launcher, dry_run):
-    from .run_validation import check_run
-    m = load_preparation(root)
+def relaxation_endpoint(root):
     history = json.loads((root/'relaxation/workflow_history.json').read_text())
     if len(history) != 4 or any(r['status'] != 'completed' or not r.get('simulation_validated') for r in history):
         raise ValueError('Preliminary relaxation not completed and validated')
-    source = root/'relaxation/stage_04_stabilize'
+    return root/'relaxation/stage_04_stabilize'
+
+
+def quench(root, launcher, dry_run, settings=None):
+    """Internal quench between relaxation and thermalization (tools.internal_quench)."""
+    from .internal_quench import run_quench, QuenchSettings
+    m = load_preparation(root)
+    if (root/'thermalization').exists():
+        raise ValueError('Thermalization already started; quench must precede it')
+    settings = settings or QuenchSettings(temperature_K=float(m['temperature_K']))
+    return run_quench(relaxation_endpoint(root), root/'quench',
+                      ['input.prm', f"{m['residue']}.psf"], launcher=launcher,
+                      settings=settings, dry_run=dry_run)
+
+
+def thermalization_source(root):
+    """Quench endpoint if the quench stage was run, otherwise the relaxation endpoint."""
+    final = root/'quench/final.json'
+    if final.is_file():
+        q = json.loads(final.read_text())
+        if q.get('status') not in ('converged', 'not_required', 'max_cycles'):
+            raise ValueError(f"Internal quench did not finish: {q.get('status')}")
+        if q['status'] == 'max_cycles':
+            print('WARNING: internal quench reached its cycle limit without meeting the tolerance; '
+                  'thermalization continues from its last cycle.', flush=True)
+        return Path(q['last_directory'])
+    if (root/'quench').exists():
+        raise ValueError('Quench directory exists without final.json (failed or interrupted); inspect it')
+    print('NOTE: no internal quench found; thermalizing from the relaxation endpoint.', flush=True)
+    return relaxation_endpoint(root)
+
+
+def thermalize(root, launcher, dry_run):
+    from .run_validation import check_run
+    m = load_preparation(root)
+    source = thermalization_source(root)
     checked = check_run(source)
     if not checked.ok:
         raise ValueError('Invalid relaxation endpoint: ' + '; '.join(checked.errors))
@@ -293,12 +327,17 @@ def main():
     p.add_argument('--frcmod', action='append', type=Path, default=[],
                    help='Explicit supplementary parameter file; repeat to load in order')
     p.add_argument('--formula', help='Optional explicit formula, e.g. C3H8O3')
-    for phase in ('relax', 'thermalize'):
+    for phase in ('relax', 'quench', 'thermalize'):
         q = subs.add_parser(phase)
         q.add_argument('--output', required=True, type=Path)
         q.add_argument('--launcher', default='~/bin/run-SN.sh')
-        if phase == 'thermalize':
+        if phase in ('quench', 'thermalize'):
             q.add_argument('--dry-run', action='store_true')
+        if phase == 'quench':
+            q.add_argument('--cycle-ps', type=float, default=.5)
+            q.add_argument('--max-cycles', type=int, default=10)
+            q.add_argument('--tolerance', type=float, default=10.)
+            q.add_argument('--seed', type=int, default=20261211)
     a = parser.parse_args()
     if a.phase == 'prepare':
         formula = None
@@ -314,6 +353,12 @@ def main():
                 tolerance=a.tolerance, seed=a.seed, expected_formula=formula, frcmods=a.frcmod)
     elif a.phase == 'relax':
         relax(a.output.resolve(strict=True), a.launcher)
+    elif a.phase == 'quench':
+        from .internal_quench import QuenchSettings
+        root = a.output.resolve(strict=True)
+        settings = QuenchSettings(float(load_preparation(root)['temperature_K']), a.cycle_ps,
+                                  a.max_cycles, a.tolerance, a.seed)
+        quench(root, a.launcher, a.dry_run, settings)
     else:
         thermalize(a.output.resolve(strict=True), a.launcher, a.dry_run)
 

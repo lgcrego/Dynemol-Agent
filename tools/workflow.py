@@ -22,6 +22,20 @@ class Stage:
         return 1000.0 * self.duration_ps / self.steps
 
 
+def print_thermal_summary(analysis):
+    """Report thermostat (COM) and internal temperatures at the end of a stage."""
+    stats = analysis.get('series', {}).get('nuclear', {}).get('statistics', {})
+    parts = []
+    for key, label in (('temperature_com_K', 'COM'), ('temperature_internal_K', 'internal'),
+                       ('temperature_atomic_K', 'atomic')):
+        s = stats.get(key)
+        if s:
+            mean = s.get('mean')
+            parts.append(f'{label} {s["last"]:.1f} K (final)' + (f', {mean:.1f} K (tail mean)' if mean is not None else ''))
+    if parts:
+        print('Temperatures: ' + '; '.join(parts))
+
+
 def run_workflow(workdir, structure, forcefield_files, card_template, protocol,
                  *, system_kind=None, launcher='~/bin/run-SN.sh'):
     """Execute a predefined sequence of MD stages, saving status changes."""
@@ -98,6 +112,7 @@ def run_workflow(workdir, structure, forcefield_files, card_template, protocol,
             analysis = summarize_stage(directory, stage.dt_fs, system_kind=system_kind)
             for message in analysis['warnings']:
                 print('WARNING:', message)
+            print_thermal_summary(analysis)
             update_stage(workdir, history, record, status='completed',
                          analysis=analysis, completed_at=timestamp())
             print(f'Cumulative time: {cumulative_time} ps')

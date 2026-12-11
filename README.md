@@ -37,9 +37,21 @@ OPENBLAS_NUM_THREADS=1 python -m tools.liquid_workflow prepare \
   --output simulations/example_clb
 OPENBLAS_NUM_THREADS=1 python -m tools.liquid_workflow relax \
   --output simulations/example_clb
+OPENBLAS_NUM_THREADS=1 python -m tools.liquid_workflow quench \
+  --output simulations/example_clb --dry-run
+OPENBLAS_NUM_THREADS=1 python -m tools.liquid_workflow quench \
+  --output simulations/example_clb
 OPENBLAS_NUM_THREADS=1 python -m tools.liquid_workflow thermalize \
   --output simulations/example_clb --dry-run
 ```
+
+`quench` (internal quench, `tools/internal_quench.py`) removes excess intramolecular
+kinetic energy left by relaxation: each 0.5 ps cycle keeps molecular centre-of-mass
+velocities, redraws motion relative to each centre of mass at the bath temperature, and
+continues from the binary checkpoint with the stage_04 card unchanged. It stops when the
+tail-mean internal temperature is within 10 K of the target (at most 10 cycles); per-cycle
+provenance is written to `sandbox.trunk/internal_quench.json` and
+`sandbox.trunk/velocity_MM.source`. `thermalize` then starts from the last quench cycle.
 
 The final command checks preparation for the autonomous thermalization workflow; remove `--dry-run` to execute it. The autonomous protocol is distinct from the manually extended Test 41 equilibration run. Use `--help` for each CLI. Successful execution does not establish physical equilibration.
 
