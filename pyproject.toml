@@ -14,10 +14,8 @@ dependencies = [
     "scipy>=1.11",
     "matplotlib>=3.8",
     "ParmEd>=4.2",
+    "rdkit>=2023.9",        # molecular structures from SMILES (primary preparation route)
 ]
-
-[project.optional-dependencies]
-smiles = ["rdkit"]          # only for tools.smiles_to_pdb
 
 [project.scripts]
 dynemol-agent = "tools.liquid_workflow:main"        # prepare, relax, relax-internal-T, thermalize, run-all

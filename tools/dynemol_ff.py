@@ -2,6 +2,10 @@
 from pathlib import Path
 from math import isclose, isfinite
 import parmed as pmd
+try:
+    from .errors import AgentError
+except ImportError:          # loaded as a standalone module (tests)
+    from tools.errors import AgentError
 
 
 def _gaff_improper_order(values):
@@ -58,21 +62,17 @@ def export_dynemol(prmtop, inpcrd, workdir):
         origin_key = (kind, key)
         identity = tuple(f'{a.idx+1}:{a.name}({label(a)})' for a in atoms)
         if key in table and table[key] != values:
-            convention = (' Parameters are (K [kcal/mol], periodicity, phase [degrees]).'
-                          if len(atoms) == 4 else '')
-            raise ValueError(
-                f'Conflicting bonded parameters for {key} ({kind}).\n'
-                f'  Source: Amber topology {prmtop}\n'
-                f'  First interaction: {" - ".join(origins[origin_key])}: {table[key]}\n'
-                f'  Conflicting interaction: {" - ".join(identity)}: {values}\n'
-                f'  The Amber topology assigns different parameter lists to the same '
-                f'canonical atom-type sequence.{convention}\n'
-                '  Dynemol export cannot represent this assignment using its current '
-                'type-based parameter mapping. No parameters have been changed.\n'
-                '  Inspect the Amber topology, atom typing and LEaP parameter matching. '
-                'The underlying cause is not established by this check. If independently '
-                'validated parameters are available, supply an explicit --frcmod override '
-                'and repeat preparation in a fresh directory.')
+            convention = ('(K [kcal/mol], periodicity, phase [deg])' if len(atoms) == 4 else '')
+            raise AgentError(
+                f'LEaP gave different {kind} parameters to atoms with the same types '
+                f'{"-".join(key)}.',
+                stage='forcefield_export', where=f'Amber topology {prmtop}',
+                details=(f'{" - ".join(origins[origin_key])}: {table[key]} {convention}'.rstrip(),
+                         f'{" - ".join(identity)}: {values} {convention}'.rstrip(),
+                         'Dynemol assigns bonded parameters by atom type, so both must be equal. '
+                         'This export changes no parameters and does not average them.'),
+                fix=('supply independently validated parameters for this type sequence with '
+                     '--frcmod and prepare again in a fresh --output directory.'))
         if key not in table:
             origins[origin_key] = identity
         table[key] = values

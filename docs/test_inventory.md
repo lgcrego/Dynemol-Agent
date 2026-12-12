@@ -1,7 +1,7 @@
 # Test inventory
 
 All paths are under `tests/`. Unit tests are discovered automatically
-(`python3 -m unittest discover -s tests -p 'test*.py'`, 77 tests); the scripts in the
+(`python3 -m unittest discover -s tests -p 'test*.py'`, 91 tests); the scripts in the
 other groups are run explicitly. Dataset-dependent scripts need archived simulation data,
 and scientific validation needs the local Dynemol environment. Tests removed in the
 December 2026 cleanup (Kalman filter, adaptive and multiscale controllers, interventions,
@@ -13,9 +13,11 @@ replay) are available at the git tag `pre-cleanup`.
 |---|---|
 | `test_agent_restart.py` | binary coordinate restart metadata and validation |
 | `test_charge_normalization.py` | MOL2 charge normalization |
+| `test_error_messages.py` | failure messages: PDB checks, existing output, override lookup, CLI block without traceback |
 | `test_frcmod_diagnostics.py` | supplementary frcmod handling and diagnostics |
 | `test_improper_export.py` | Amber improper export to Dynemol format (real ParmEd test skipped without ParmEd) |
 | `test_liquid_workflow.py` | liquid preparation |
+| `test_production_input.py` | production input: written only after a passed check, final instant, element fields, box, never overwrites |
 | `test_relax_internal_T.py` | internal-temperature reset, warm start, wiring into `relax` |
 | `test_rolling_assessment.py` | trailing-window screening across segments |
 | `test_run_all.py` | `run-all` phase order, resume and stop behaviour |

@@ -138,7 +138,7 @@ def parameterize_molecule(
     charge_log.write_text(json.dumps(report, indent=2) + "\n")
     print(f"MOL2 charge: {report['action']}; "
           f"{report['original_charge_e']:.12g} -> {report['final_charge_e']:.12g} e; "
-          f"see {charge_log}")
+          f"see {charge_log}", flush=True)
 
     # parmchk2: supplementary force-field parameters
     command = [

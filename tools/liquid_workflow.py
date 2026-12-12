@@ -14,7 +14,11 @@ import re
 import sys
 import shutil
 
+from .errors import AgentError, report_failure
+
 NA = 6.02214076e23
+# Validated parameter overrides kept in the repository, keyed by residue name.
+OVERRIDE_LIBRARY = Path(__file__).resolve().parents[1]/'molecules'
 
 
 def box_length(count, mass, density):
@@ -115,38 +119,98 @@ def leap_script(residue, mol2, frcmod, overrides):
     return '\n'.join(lines) + '\n'
 
 
+def check_single_molecule_pdb(source):
+    """Atom records of a one-molecule PDB, or an AgentError naming the offending lines."""
+    stage = 'input_structure'
+    fix_regen = ('generate the structure from SMILES: python -m tools.smiles_to_pdb '
+                 '--smiles "..." --residue RES --output DIR')
+    numbered = [(i, s) for i, s in enumerate(Path(source).read_text().splitlines(), 1)
+                if s.startswith(('ATOM  ', 'HETATM'))]
+    if not numbered:
+        raise AgentError('The PDB file has no ATOM or HETATM records.', stage=stage,
+                         where=source, fix=fix_regen)
+    missing = [(i, s) for i, s in numbered if not s[76:78].strip()]
+    if missing:
+        raise AgentError(
+            f'{len(missing)} of {len(numbered)} atom records have no element symbol '
+            '(PDB columns 77-78).', stage=stage, where=source,
+            details=[f'line {i}: {s.rstrip()}' for i, s in missing[:5]]
+                    + (['...'] if len(missing) > 5 else []),
+            fix=f'{fix_regen}; or add the element symbols to columns 77-78.')
+    residues = sorted({(s[17:20].strip(), s[21:27].strip()) for _, s in numbered})
+    if len(residues) != 1:
+        raise AgentError(f'Expected one molecule (one residue); found {len(residues)}.',
+                         stage=stage, where=source,
+                         details=[f'residue {n} {r}' for n, r in residues[:5]]
+                                 + (['...'] if len(residues) > 5 else []),
+                         fix='give a PDB containing a single molecule.')
+    if not any(s[76:78].strip().upper() == 'H' for _, s in numbered):
+        print(f'NOTE: {source} has no hydrogen atoms; this is correct only for molecules '
+              'without hydrogens (e.g. CCl4). Hydrogens are never added here.', flush=True)
+    return [s for _, s in numbered]
+
+
+def known_override(residue, frcmods):
+    """Repository override for this residue that was not already supplied, if any."""
+    path = OVERRIDE_LIBRARY/f'{residue}.frcmod'
+    if not path.is_file() or path.resolve() in {Path(f).resolve() for f in frcmods}:
+        return None
+    return path
+
+
 def prepare(source, output, *, residue, count, density, temperature=300.,
             pressure=1., tolerance=2., seed=12345, expected_formula=None, frcmods=()):
+    source = Path(source)
+    if not source.is_file():
+        raise AgentError('Molecule file not found.', stage='input', where=source,
+                         fix='check the --molecule path.')
+    source = source.resolve()
+    root = Path(output).resolve()
+    if root.exists():
+        raise AgentError('The output directory already exists; preparation never overwrites a run.',
+                         stage='input', where=root,
+                         fix=f'remove it (rm -rf {root}) or choose another --output.')
+    if not re.fullmatch(r'[A-Z][A-Z0-9]{2}', residue) or residue == 'HOH':
+        raise AgentError(f'Invalid residue name {residue!r}.', stage='input',
+                         fix='use three uppercase letters or digits, starting with a letter '
+                             '(HOH is reserved for the DWFF water model).')
+    for name, x in (('--density', density), ('--temperature', temperature),
+                    ('--tolerance', tolerance)):
+        if not (math.isfinite(x) and x > 0):
+            raise AgentError(f'{name} must be a positive number (got {x}).', stage='input')
+    if not math.isfinite(pressure):
+        raise AgentError(f'--pressure must be a finite number (got {pressure}).', stage='input')
+    if not 2 <= count <= 9999:
+        raise AgentError(f'--count must be between 2 and 9999 (got {count}).', stage='input')
+    if not 1 <= seed <= 2147483647:
+        raise AgentError(f'--seed must be between 1 and 2147483647 (got {seed}).', stage='input')
+    for f in frcmods:
+        if not Path(f).is_file():
+            raise AgentError('Parameter override file not found.', stage='input', where=f,
+                             fix='check the --frcmod path.')
+    frcmods = tuple(Path(f).resolve() for f in frcmods)
+    original = check_single_molecule_pdb(source)
+    # Heavy imports only after the cheap input checks have passed.
     from .ambertools import parameterize_molecule, run_command
     from .pdb_utils import prepare_for_antechamber, convert_to_dynemol
     from .dynemol_ff import export_dynemol
     from .packmol import generate_structure
     from .card_validation import validate_card
     import parmed as pmd
-
-    source = Path(source).resolve(strict=True)
-    root = Path(output).resolve()
-    if not re.fullmatch(r'[A-Z][A-Z0-9]{2}', residue) or residue == 'HOH':
-        raise ValueError('Use a three-character uppercase non-water residue')
-    if not all(math.isfinite(x) and x > 0 for x in (density, temperature, tolerance)) or not math.isfinite(pressure):
-        raise ValueError('Invalid physical input')
-    if not 2 <= count <= 9999 or not 1 <= seed <= 2147483647:
-        raise ValueError('Invalid molecule count or packing seed')
-    frcmods = tuple(Path(f).resolve(strict=True) for f in frcmods)
-    root.mkdir(parents=True, exist_ok=False)
+    root.mkdir(parents=True)
     amber = root/'amber'
     amber.mkdir()
-    original = atom_records(source)
-    if not original or any(not a[76:78].strip() for a in original):
-        raise ValueError('Single-molecule PDB must contain explicit elements and hydrogens')
-    if len({(a[17:20], a[21:27]) for a in original}) != 1:
-        raise ValueError('Expected a single molecular residue')
     original_elements = Counter(a[76:78].strip().upper() for a in original)
     clean = prepare_for_antechamber(source, {}, amber/'molecule.pdb')
     mol2, frcmod = parameterize_molecule(clean, residue, amber, net_charge=0,
                                        multiplicity=1, charge_method='bcc', forcefield='gaff2')
     if 'ATTN' in frcmod.read_text().upper():
-        raise ValueError('parmchk2 flagged parameters requiring review; see FRCMOD')
+        raise AgentError('parmchk2 could not find reliable parameters for some terms (marked ATTN).',
+                         stage='parameterization', where=frcmod,
+                         details=[l.strip() for l in frcmod.read_text().splitlines()
+                                  if 'ATTN' in l.upper()][:5],
+                         fix='check the structure (bond orders, connectivity); if it is right, supply '
+                             'validated parameters for these terms with --frcmod in a fresh --output.')
     leap = amber/'tleap.in'
     overrides = stage_frcmods(frcmods, amber)
     leap.write_text(leap_script(residue, mol2, frcmod, overrides))
@@ -159,7 +223,10 @@ def prepare(source, output, *, residue, count, density, temperature=300.,
     log = (amber/'tleap.log').read_text()
     match = re.search(r'Errors\s*=\s*(\d+)\s*;\s*Warnings\s*=\s*(\d+)', log)
     if not match or int(match.group(1)):
-        raise RuntimeError('LEaP did not report zero errors; inspect tleap.log')
+        raise AgentError('LEaP reported errors while building the topology.', stage='topology',
+                         where=amber/'tleap.log',
+                         details=[l.strip() for l in log.splitlines() if 'error' in l.lower()][:5],
+                         fix='read tleap.log; missing parameters are usually solved with a validated --frcmod.')
     prmtop, inpcrd = amber/f'{residue}.prmtop', amber/f'{residue}.inpcrd'
     topology = pmd.load_file(str(prmtop), xyz=str(inpcrd))
     if len(topology.residues) != 1 or topology.residues[0].name.upper() != residue:
@@ -168,12 +235,17 @@ def prepare(source, output, *, residue, count, density, temperature=300.,
     if elements != original_elements or len(topology.atoms) != len(original):
         raise ValueError('Element composition changed during parameterization')
     if expected_formula is not None and elements != Counter(expected_formula):
-        raise ValueError(f'Unexpected formula: {elements}')
+        fmt = lambda c: ''.join(f'{e.capitalize()}{n if n > 1 else ""}' for e, n in sorted(c.items()))
+        raise AgentError(f'The molecule is {fmt(elements)}, but --formula says {fmt(expected_formula)}.',
+                         stage='composition', where=source,
+                         fix='check the SMILES or PDB (missing hydrogens?) and the --formula value.')
     if any(not math.isfinite(a.mass) or a.mass <= 0 or not math.isfinite(a.charge) for a in topology.atoms):
         raise ValueError('Invalid atomic mass or charge')
     charge = sum(a.charge for a in topology.atoms)
     if abs(charge) > 1e-4:
-        raise ValueError(f'Expected a neutral molecule, got charge {charge}')
+        raise AgentError(f'The molecule has net charge {charge:+.4f} e; only neutral molecules are supported here.',
+                         stage='composition', where=source,
+                         fix='charged species, ions and radicals need user-provided force fields (Mode 2).')
     mass = sum(a.mass for a in topology.atoms)
     atoms = len(topology.atoms)
     if count * atoms > 99999:
@@ -182,20 +254,29 @@ def prepare(source, output, *, residue, count, density, temperature=300.,
     # Use the same cell in Packmol and in the rounded PDB CRYST1 record.
     side = round(length, 3)
     if side <= 20.0 or side >= 100.0:
-        raise ValueError('Cell incompatible with current 10 A cutoff or PDB reader range')
+        lo = math.floor(20.0**3 * density * NA / (mass * 1e24)) + 1
+        hi = math.ceil(100.0**3 * density * NA / (mass * 1e24)) - 1
+        raise AgentError(f'{count} molecules give a {side:.2f} A box; it must be between 20 and 100 A '
+                         '(10 A cutoff and PDB reader limits).', stage='box',
+                         fix=f'use --count between {lo} and {hi} at this density.')
     box = (side,)*3
     ffdir = root/'forcefield'
     try:
         psf, prm, template = export_dynemol(prmtop, inpcrd, ffdir)
     except (ValueError, NotImplementedError) as exc:
+        if not isinstance(exc, AgentError):
+            exc = AgentError(str(exc), stage='forcefield_export', where=f'Amber topology {prmtop}')
+        library = known_override(residue, frcmods)
+        if library is not None:
+            note = library.read_text().splitlines()[0].strip()
+            exc.fix = (f'a validated override for {residue} is in the repository: '
+                       f'--frcmod {library} ({note}). Prepare again in a fresh --output.')
         report = root/'preparation_failure.json'
-        report.write_text(json.dumps(dict(stage='forcefield_export',
-            source=str(prmtop), topology_sha256=checksum(prmtop),
-            error_type=type(exc).__name__, message=str(exc),
+        report.write_text(json.dumps(dict(exc.as_dict(), source=str(prmtop),
+            topology_sha256=checksum(prmtop), error_type=type(exc).__name__,
             parameter_sources='amber/parameter_sources.json'), indent=2)+'\n')
-        print(f'PREPARATION FAILED: force-field export\n{exc}\nDiagnostic: {report}',
-              file=sys.stderr, flush=True)
-        raise
+        exc.details += (f'Diagnostic: {report}',)
+        raise exc
     # Preserve the converter's unsupported-interaction checks unchanged.
     packed = generate_structure({template: count}, box, root/'packing',
                                 tolerance=tolerance, seed=seed, periodic=True)
@@ -316,10 +397,18 @@ def thermalization_source(root):
 def thermalize(root, launcher, dry_run, production_check=True):
     """Pilot, extensions and production-coupling check (tools.thermalization)."""
     from .thermalization import run_thermalization, Settings
+    from .production_input import write_production_input
     m = load_preparation(root)
-    return run_thermalization(thermalization_source(root), root/'thermalization',
-                              ['input.prm', f"{m['residue']}.psf"], launcher=launcher,
-                              settings=Settings(run_check=production_check), dry_run=dry_run)
+    result = run_thermalization(thermalization_source(root), root/'thermalization',
+                                ['input.prm', f"{m['residue']}.psf"], launcher=launcher,
+                                settings=Settings(run_check=production_check), dry_run=dry_run)
+    if not dry_run:
+        try:
+            write_production_input(root)
+        except AgentError as exc:
+            # Thermalization itself finished; only the hand-off is withheld.
+            print(f'NO PRODUCTION INPUT WRITTEN\n{exc}', flush=True)
+    return result
 
 
 def parse_formula(text):
@@ -348,8 +437,11 @@ def _phase_state(root, phase):
         if (root/'preparation.json').is_file():
             return 'done'
         if root.exists():
-            raise ValueError(f'{root} exists without preparation.json (failed preparation '
-                             'or not a run directory); inspect it and choose a new --output')
+            failure = root/'preparation_failure.json'
+            raise AgentError('The output directory exists but holds no finished preparation '
+                             '(no preparation.json).', stage='prepare', where=root,
+                             details=[f'see {failure}'] if failure.is_file() else [],
+                             fix=f'inspect it, then remove it (rm -rf {root}) or choose another --output.')
         return 'pending'
     if phase == 'relax':
         if not (root/'relaxation').exists():
@@ -459,6 +551,8 @@ def summarize_pipeline(root):
             summary.update(production_check=check['status'], production_check_failing=check['failing'],
                            production_check_ps=d['settings']['check']['duration_ps'])
         summary['last_directory'] = d.get('last_directory')
+    production = root/'production_input/production.json'
+    summary['production_input'] = str(production.parent) if production.is_file() else None
     times = [summary.get(k) or 0. for k in ('relax_ps', 'relax_internal_T_ps', 'thermalization_ps',
                                             'production_check_ps')]
     summary['total_md_ps'] = sum(times)
@@ -467,6 +561,8 @@ def summarize_pipeline(root):
 
 
 def main():
+    # Keep output in order when piped (e.g. through tee): line-buffer stdout like stderr.
+    sys.stdout.reconfigure(line_buffering=True)
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest='phase', required=True)
     p = subs.add_parser('prepare')
@@ -499,6 +595,9 @@ def main():
             q.add_argument('--max-cycles', type=int, default=10)
             q.add_argument('--tolerance', type=float, default=3.)
             q.add_argument('--seed', type=int, default=20261211)
+    q = subs.add_parser('production-input',
+                        help='(re)write RUN/production_input from a passed production check')
+    q.add_argument('--output', required=True, type=Path)
     r = subs.add_parser('run-all', help='prepare, relax, relax-internal-T and thermalize in one command')
     r.add_argument('--output', required=True, type=Path)
     r.add_argument('--launcher', default='~/bin/run-SN.sh')
@@ -521,7 +620,22 @@ def main():
     r.add_argument('--no-production-check', action='store_true',
                    help='skip the 10 ps check at production coupling')
     r.add_argument('--stop-after', choices=PHASES)
+    for sub in subs.choices.values():
+        sub.add_argument('--debug', action='store_true',
+                         help='show the Python traceback for expected failures')
     a = parser.parse_args()
+    try:
+        _dispatch(parser, a)
+    except (ValueError, RuntimeError, OSError) as exc:
+        # Expected failures (checks, external programs, files): one block, no traceback.
+        # Anything else is a bug and keeps its traceback.
+        if a.debug:
+            raise
+        report_failure(exc, a.phase, sys.stderr)
+        sys.exit(2)
+
+
+def _dispatch(parser, a):
     if a.phase == 'run-all':
         from .relax_internal_T import InternalTSettings
         try:
@@ -548,6 +662,9 @@ def main():
         prepare(a.molecule, a.output, residue=a.residue, count=a.count,
                 density=a.density, temperature=a.temperature, pressure=a.pressure,
                 tolerance=a.tolerance, seed=a.seed, expected_formula=formula, frcmods=a.frcmod)
+    elif a.phase == 'production-input':
+        from .production_input import write_production_input
+        write_production_input(a.output.resolve(strict=True))
     elif a.phase == 'relax':
         relax(a.output.resolve(strict=True), a.launcher, warm_start=not a.no_warm_start)
     elif a.phase == 'relax-internal-T':

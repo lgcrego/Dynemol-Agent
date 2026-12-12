@@ -46,7 +46,7 @@ class TestDiagnostics(unittest.TestCase):
                 out=Path(d)/'export'
                 with self.assertRaises(ValueError) as cm: mod.export_dynemol('DMS.prmtop','DMS.inpcrd',out)
                 msg=str(cm.exception)
-                for value in ('Amber topology DMS.prmtop','proper dihedral','4:A4(H1)','5:A5(H1)','0.2','underlying cause is not established','--frcmod'):
+                for value in ('Amber topology DMS.prmtop','proper dihedral','4:A4(H1)','5:A5(H1)','0.2','same types C3-S4-C3-H1','does not average','--frcmod'):
                     self.assertIn(value,msg)
                 self.assertFalse(out.exists())
 

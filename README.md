@@ -32,7 +32,7 @@ python -m pip install -e .                  # adds the dynemol-agent command (py
 `dynemol-agent-plot` to `python -m tools.visualization`. The editable install (`-e`) keeps the
 command pointing at this checkout, so `git pull` or copied files take effect without reinstalling.
 
-NumPy and ParmEd versions reflect the known Test 41 environment; other dependency versions should be recorded from the working installation. Do not replace a functioning environment merely to create the repository. RDKit supports molecular structure generation, Matplotlib visualization, and SciPy relaxation/statistical analysis.
+NumPy and ParmEd versions reflect the known Test 41 environment; other dependency versions should be recorded from the working installation. Do not replace a functioning environment merely to create the repository. RDKit (required) generates molecular structures from SMILES, Matplotlib provides visualization, and SciPy statistical analysis.
 
 External dependencies (not bundled): Packmol 21.2.3, AmberTools 24 (`antechamber`, `parmchk2`, `tleap`), a compatible Dynemol SingleNode executable and launcher (default `~/bin/run-SN.sh`), and a Fortran compiler for force validation. Ensure these executables are available and that AmberTools does not override the active Python environment or select an older Packmol. Record the engine source revision and launcher configuration separately; binary restart compatibility depends on the engine. See `docs/known_issues.md` for deferred engine limitations.
 
@@ -77,7 +77,7 @@ tail-mean internal temperature is within 3 K of the target (at most 10 cycles); 
 provenance is written to `sandbox.trunk/relax_internal_T.json` and
 `sandbox.trunk/velocity_MM.source`. `thermalize` then starts from the last relax-internal-T cycle.
 
-The final command checks preparation for thermalization (20 ps pilot, 10 ps extensions within a 120 ps budget, then a 10 ps check at production coupling: 0.1 fs, 0.1 ps thermal and pressure coupling); remove `--dry-run` to execute it. Use `--help` for each CLI. Successful execution does not establish physical equilibration.
+The final command checks preparation for thermalization (20 ps pilot, 10 ps extensions within a 120 ps budget, then a 10 ps check at production coupling: 0.1 fs, 0.1 ps thermal and pressure coupling); remove `--dry-run` to execute it. When the production check passes, `RUN/production_input/` holds the complete input of a production run (card, final coordinates and box, velocities, force field); adjust the run length in its `card.inpt` and run Dynemol there. Use `--help` for each CLI. Successful execution does not establish physical equilibration.
 
 ## Tests
 

@@ -85,9 +85,9 @@ Verified versions at the milestone:
 | ParmEd | 4.3.1 | Amber topology reading and conversion |
 | SciPy | 1.17.0 | Statistical and relaxation analysis |
 | Matplotlib | 3.10.8 | Figures |
-| RDKit | Optional, not installed in verified environment | SMILES-to-structure generation |
+| RDKit | ≥ 2023.09 (record the installed version) | Molecular structures from SMILES (ETKDGv3 + MMFF94); required |
 
-RDKit is required only when invoking the optional structure generator. Install it separately if needed, record its version, and validate its outputs. It is not required for the supplied molecular PDBs or the verified 114-test suite.
+RDKit is a required dependency: molecular structures are generated from SMILES with RDKit as the primary preparation route. It is installed by `pip install -r requirements.txt` or `pip install -e .`; record the installed version with the other dependencies.
 
 ### 2.3 External programs
 
@@ -115,7 +115,7 @@ python3 -m tools.liquid_workflow --help
 python3 -m tools.liquid_workflow run-all --help
 ```
 
-The v0.1.0 original and fresh-clone environments both reported 114 passing tests without skips; after the December 2026 cleanup the suite has 77 tests. This checks the Python baseline, not the availability or physics of every external executable. If the real ParmEd test is skipped, check the active Python interpreter rather than accepting the skip as a full validation.
+The v0.1.0 original and fresh-clone environments both reported 114 passing tests without skips; after the December 2026 cleanup the suite has 91 tests. This checks the Python baseline, not the availability or physics of every external executable. If the real ParmEd test is skipped, check the active Python interpreter rather than accepting the skip as a full validation.
 
 ## 3. Repository organization
 
@@ -177,6 +177,7 @@ Review the result (these files appear after the applicable workflow finishes):
 ```bash
 python3 -m json.tool "$RUN/thermalization/final_decision.json"
 python3 -m tools.visualization "$RUN/thermalization"
+ls "$RUN/production_input"       # present only if the production check passed (§7.4)
 ```
 
 **One command.** `liquid_workflow run-all` runs the four phases in order and records each phase (start, end, status, error) in `RUN/pipeline.json`:
@@ -189,7 +190,7 @@ python3 -u -m tools.liquid_workflow run-all \
     --launcher "$LAUNCHER" 2>&1 | tee "$RUN.run-all.log"
 ```
 
-Rerunning the same command resumes: finished phases are skipped (an existing preparation must match `--residue`, `--count` and `--density`; the preparation arguments may then be omitted), while a phase directory left unfinished by a failure or interruption stops the pipeline with a message instead of being overwritten. `--stop-after {prepare,relax,relax-internal-T}` pauses for inspection; `--skip-relax-internal-T` thermalizes directly from `stage_04_stabilize`; `--no-warm-start` lets Dynemol generate the stage_01 velocities. Packing options are `--packing-tolerance`/`--packing-seed`; reset options are `--cycle-ps`, `--max-cycles`, `--internal-tolerance` and `--internal-seed`. The command ends with a summary of MD time per phase and the thermalization decision. The step-by-step commands above remain available and are preferable when each phase must be reviewed before the next starts.
+Rerunning the same command resumes: finished phases are skipped (an existing preparation must match `--residue`, `--count` and `--density`; the preparation arguments may then be omitted), while a phase directory left unfinished by a failure or interruption stops the pipeline with a message instead of being overwritten. `--stop-after {prepare,relax,relax-internal-T}` pauses for inspection; `--skip-relax-internal-T` thermalizes directly from `stage_04_stabilize`; `--no-warm-start` lets Dynemol generate the stage_01 velocities. Packing options are `--packing-tolerance`/`--packing-seed`; reset options are `--cycle-ps`, `--max-cycles`, `--internal-tolerance` and `--internal-seed`. The command ends with a summary of MD time per phase, the thermalization decision and the production input directory (§7.4), if written. The step-by-step commands above remain available and are preferable when each phase must be reviewed before the next starts.
 
 Observed with this sequence (rigid-molecule barostat, warm start not yet in use): chlorobenzene, cyclohexane and DMSO (Tests 44–46) all passed screening at the end of the 20 ps pilot, with 38.5–40.5 ps of MD in total.
 
@@ -199,7 +200,7 @@ Observed with this sequence (rigid-molecule barostat, warm start not yet in use)
 
 Supply a single neutral molecular residue with explicit hydrogen atoms and element columns, appropriate bonding and chemically reasonable geometry. Use a three-character uppercase residue identifier beginning with a letter and followed by two uppercase letters or digits, not `HOH` (reserved for a specialized water representation). Check connectivity, stereochemistry and charge independently. The liquid preparation routine uses GAFF2, AM1-BCC charges, net charge zero and multiplicity one. It does not implement a general charged, radical, reactive or mixture preparation interface.
 
-Optional structure generation (requires RDKit):
+Structure generation from SMILES (RDKit):
 
 ```bash
 python3 -m tools.smiles_to_pdb --smiles 'CCO' --residue ETO \
@@ -314,7 +315,7 @@ Log and frame strides are 100 and 1,000 steps. After each pilot or extension, th
 
 ### 7.2 Production-coupling check
 
-After a pass, one 10 ps segment runs at the production settings (0.1 fs, 0.1 ps thermal and pressure coupling). It is screened on its own 10 ps window (five 2 ps blocks) and each observable's mean is compared with the passing thermalization window (shift ± combined 2 SE). The check reports; it never changes the run. If it passes, `last_directory` in `final_decision.json` is the check segment, which is the recommended starting point for production; if it fails, `last_directory` remains the thermalized segment and the failing criteria are printed for review. `--no-production-check` (on `thermalize` and `run-all`) skips it.
+After a pass, one 10 ps segment runs at the production settings (0.1 fs, 0.1 ps thermal and pressure coupling). It is screened on its own 10 ps window (five 2 ps blocks) and each observable's mean is compared with the passing thermalization window (shift ± combined 2 SE). The check reports; it never changes the run. If it passes, `last_directory` in `final_decision.json` is the check segment and the production input is written (§7.4); if it fails, `last_directory` remains the thermalized segment, the failing criteria are printed for review and no production input is written. `--no-production-check` (on `thermalize` and `run-all`) skips it.
 
 ### 7.3 Final decision
 
@@ -324,6 +325,22 @@ After a pass, one 10 ps segment runs at the production settings (0.1 fs, 0.1 ps 
 | `stop_budget` | 120 ps used without a pass | Inspect the failing criteria and time series; extend only if justified (a new thermalization from the last segment) |
 
 A validation failure (launcher, numerical or thermal-description error) stops the workflow with an exception, records the stage as failed in `workflow_history.json` and writes `failure.json`. `--dry-run` prepares the pilot in a temporary directory and prints the plan without running MD.
+
+### 7.4 Production input
+
+When thermalization passed **and** the production check passed, `thermalize` (and `run-all`) writes `RUN/production_input/`, the complete input of a production run. The agent never runs production: run Dynemol in that directory yourself.
+
+| File | Content |
+|---|---|
+| `card.inpt` | The production-check card: NPT, Berendsen, dt 0.1 fs, τ_T = τ_P = 0.1 ps, `read_velocities = true`. Length (10 ps), `MM_log_step` and `MM_frame_step` are those of the check: **adjust `t_f`, `n_t` and the output steps before running** |
+| `input.pdb` | Final frame of the check: the prepared atom records (reliable element fields) with the final coordinates and the final (post-NPT) CRYST1 box |
+| `velocity_MM.inpt` | Velocities at the same instant (the check's `velocity_MM.out`) |
+| `input.prm`, `RES.psf` | Force field |
+| `production.json` | Provenance (not read by Dynemol): source directory and time, box, card summary, the check's mean ± 2 SE per observable, SHA-256 of every file |
+
+Before writing, the agent checks that the last frame is the last integration step (coordinates and velocities belong to the same instant), that atom identity and order match the topology, and that the card, structure and velocities pass validation. Coordinates come from PDB (0.001 Å precision); the velocities are exact.
+
+Nothing is written if thermalization stopped on its budget, the check failed, or the check was skipped (`--no-production-check`); the reason is printed and thermalization itself still completes. `liquid_workflow production-input --output RUN` writes the directory again (for example after deleting it); it never overwrites an existing one.
 
 ## 8. Physical and statistical assessment
 
@@ -396,6 +413,8 @@ RUN/
     stage_00_pilot/
     stage_01_extension/ ...      only if the pilot did not pass
     production_check/
+  production_input/              production run input (§7.4): card.inpt, input.pdb,
+                                 velocity_MM.inpt, input.prm, RES.psf, production.json
 ```
 
 Each managed MD stage has its own input and output files. Important files include:
@@ -455,15 +474,15 @@ for warning in result.warnings:
 
 For a custom continuation from a validated source, `tools.continuation.prepare_continuation(previous, workdir, forcefield_files, duration_ps=..., steps=..., system_kind='periodic')` assembles a new directory from the endpoint. Then inspect and run separately. `tools.workflow.Stage` and `run_workflow` support a prescribed multi-stage protocol. Review the source signatures and tests for advanced use; these research interfaces are not a stable public API contract.
 
-### 11.2 Module inventory (18 modules)
+### 11.2 Module inventory (20 modules)
 
 | Subsystem | Modules (under `tools/`, suffix `.py` omitted) |
 |---|---|
 | Structure and parameterization | `smiles_to_pdb`, `pdb_utils`, `packmol`, `ambertools`, `dynemol_ff` |
 | Engine integration | `dynemol`, `card_validation`, `continuation`, `run_validation` |
-| Workflow orchestration | `liquid_workflow`, `workflow`, `relax_internal_T`, `thermalization`, `workflow_history` |
+| Workflow orchestration | `liquid_workflow`, `workflow`, `relax_internal_T`, `thermalization`, `production_input`, `workflow_history` |
 | Physical analysis and screening | `analysis`, `thermal`, `equilibration` |
-| Diagnostics | `visualization` |
+| Diagnostics | `visualization`, `errors` |
 
 The command-line drivers are invoked with `python3 -m tools.MODULE` from the repository root. Many modules are libraries, not CLI applications; use the source and unit tests for their functions. The legacy experiment scripts should not be mistaken for the recommended workflow entry points.
 
@@ -485,7 +504,24 @@ python3 tests/validate_improper_forces.py /path/to/Dynemol/f_dihed.f
 
 Locate the actual routine in your engine checkout. This does not imply the full Intel-dependent engine can be built with gfortran. Explicit runtime validation scripts, such as `validate_agent_restart_runtime.py` and `validate_restart_continuity.py`, run scientific calculations and are not interchangeable with inexpensive unit tests. Inspect their source/options and use independent directories.
 
-### 12.2 Troubleshooting table
+### 12.2 Error messages
+
+Expected failures (input checks, external programs, files) end the command with exit code 2 and one block, without a Python traceback:
+
+```
+PREPARE FAILED [input_structure]
+3 of 3 atom records have no element symbol (PDB columns 77-78).
+  line 4: HETATM    1 HW   WAT     1       9.626   6.787  12.673
+  ...
+Where: molecules/WAT.pdb
+Fix:   generate the structure from SMILES: python -m tools.smiles_to_pdb ...
+```
+
+The bracket names the stage (`input`, `input_structure`, `parameterization`, `topology`, `composition`, `box`, `forcefield_export`). Add `--debug` after the subcommand to see the traceback. Unexpected errors (program defects) always show their traceback. A failed preparation also writes `preparation_failure.json` when it reaches the force-field export.
+
+When the export finds conflicting parameters and the repository holds a validated override for that residue name (`molecules/RES.frcmod`, e.g. `DMS.frcmod` for DMSO), the message names it. The override is never applied automatically: pass it with `--frcmod` in a fresh `--output`.
+
+### 12.3 Troubleshooting table
 
 | Symptom | Diagnosis / action |
 |---|---|
@@ -496,7 +532,7 @@ Locate the actual routine in your engine checkout. This does not imply the full 
 | Conflicting bonded parameters / unsupported interaction | Inspect `preparation_failure.json`, topology and provenance; use validated explicit overrides only, prepare in a new directory |
 | Cell or packing check fails | Verify density, molecule count, cutoff/cell limits, molecular size and Packmol tolerance; do not suppress distance checks |
 | `Prepared input changed` | Manifest hash mismatch; restore exact original inputs or prepare a new run |
-| `FileExistsError` | A run/output already exists; retain it and choose a fresh directory; preview also creates artifacts |
+| Output directory already exists | A run/output already exists; retain it and choose a fresh directory, or remove it if it is a failed attempt |
 | Launcher failure or nonfinite MD values | Inspect launcher/native logs and effective card, geometry, forces, timestep and thermostat/barostat settings |
 | Final frame atom identity/order mismatch | Check actual atom identity fields, residue numbering and ordering; Dynemol PDB element field may not be reliable in output; do not bypass genuine ordering errors |
 | Missing binary checkpoint or velocities | Incomplete or incompatible engine output; inspect agent support, preserve evidence, do not downgrade silently to PDB |
@@ -504,7 +540,7 @@ Locate the actual routine in your engine checkout. This does not imply the full 
 | COM temperature near 300 K, internal temperature far from it (hot or cold) | Not yet equipartition; run `relax-internal-T` before thermalization (§6.1); confirm the engine uses the rigid-molecule barostat (§6.2) |
 | `barostat.f: volume scaling factor <= 0` | Pressure far from target with a very short pressure coupling time; increase `pressure_relaxation_time` for that stage or inspect the starting geometry for overlaps |
 | `stop_budget` with unused time | Next full segment exceeds budget; check remaining time and authorize an explicit extension if appropriate |
-| Production check fails | Compare the shifts with the thermalization window; a shift larger than its 2 SE points to coupling sensitivity; review before production |
+| Production check fails | Compare the shifts with the thermalization window; a shift larger than its 2 SE points to coupling sensitivity; review before production. No `production_input/` is written |
 
 ## 13. Production, reproducibility and limitations
 
@@ -535,7 +571,7 @@ Keep the agent repository and the Fortran repository under separate version cont
 - A successful launcher exit, numerical validation, screening pass and scientific production readiness are distinct milestones. A fixed-duration run is not necessarily equilibrated.
 - `relax-internal-T` applies to molecular-thermostat, fully flexible liquids; it resets internal velocities and does not modify coordinates, force field or thermostat. Its convergence rule uses tail means of 0.5 ps cycles.
 - Thermalization extends in fixed 10 ps segments; it does not change force-field parameters, thermostat, time step or budget autonomously, and the production check reports without acting.
-- Python regression tests do not validate all combinations of external tools and engine branches. The documented baseline passed 114 tests in the original environment and independent GitHub clone, 131 after the addition of `relax-internal-T`, and 77 after the December 2026 cleanup; the examples in this guide were source-checked but not newly executed against the external MD engine.
+- Python regression tests do not validate all combinations of external tools and engine branches. The documented baseline passed 114 tests in the original environment and independent GitHub clone, 131 after the addition of `relax-internal-T`, 77 after the December 2026 cleanup and 91 with the error-message and production-input tests; the examples in this guide were source-checked but not newly executed against the external MD engine.
 
 ## 14. Further documentation
 

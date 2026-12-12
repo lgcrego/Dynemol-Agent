@@ -3,6 +3,4 @@ numpy==2.4.1
 ParmEd==4.3.1
 scipy==1.17.0
 matplotlib==3.10.8
-
-# Optional: molecular structure generation from SMILES
-# rdkit
+rdkit==2026.09.3
