@@ -2,13 +2,18 @@
 
 Python framework for preparing, executing, validating and controlling classical molecular dynamics simulations with the Dynemol Fortran engine. Development snapshot: Test 41 (chlorobenzene), December 2026.
 
+## User guide
+
+See the [comprehensive Dynemol-Agent User Guide](docs/Dynemol-Agent-user-guide.md) for installation, tutorials, command-line reference, physical assessment, thermalization, restart procedures and troubleshooting.
+
 ## Architecture
 
-- `tools/`: molecular packing and GAFF parameterization, force-field export, simulation preparation and execution, binary continuation, workflow history, physical and statistical analysis, Kalman filtering, adaptive and multiscale controllers, and advisory/intervention experiments.
+- `tools/`: molecular packing and GAFF parameterization, force-field export, simulation preparation and execution, binary continuation, workflow history, physical and statistical analysis, and thermalization with fixed extensions and a production-coupling check.
 - `tests/`: offline unit and regression tests, dataset-dependent diagnostics and scientific runtime validation scripts. `tests/fixtures/clb_impropers/` contains the AMBER reference topology and coordinates.
 - `molecules/`: molecular templates and supplementary parameters, including the DMS override.
-- `docs/`: engine guide, protocol, known issues, controller and force-field notes, and historical replay results.
-- `README.txt`: historical advisory-policy development note.
+- `docs/`: engine guide, protocol, known issues and force-field notes.
+
+Experimental tools, replay data, development notes and the former Kalman/adaptive thermalization controllers removed in the December 2026 cleanup remain available at the git tag `pre-cleanup`.
 
 Historical development scripts that depend on old simulation directories are archived locally in `legacy_tests/` and excluded from Git. Generated `simulations/` and `downloads/` also require a separate backup.
 
@@ -19,8 +24,13 @@ Use Python 3.11 and a virtual environment. From the repository root:
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt
+python -m pip install -r requirements.txt   # exact versions verified in development
+python -m pip install -e .                  # adds the dynemol-agent command (pyproject.toml)
 ```
+
+`dynemol-agent ARGS` is equivalent to `python -m tools.liquid_workflow ARGS`, and
+`dynemol-agent-plot` to `python -m tools.visualization`. The editable install (`-e`) keeps the
+command pointing at this checkout, so `git pull` or copied files take effect without reinstalling.
 
 NumPy and ParmEd versions reflect the known Test 41 environment; other dependency versions should be recorded from the working installation. Do not replace a functioning environment merely to create the repository. RDKit supports molecular structure generation, Matplotlib visualization, and SciPy relaxation/statistical analysis.
 
@@ -37,23 +47,37 @@ OPENBLAS_NUM_THREADS=1 python -m tools.liquid_workflow prepare \
   --output simulations/example_clb
 OPENBLAS_NUM_THREADS=1 python -m tools.liquid_workflow relax \
   --output simulations/example_clb
-OPENBLAS_NUM_THREADS=1 python -m tools.liquid_workflow quench \
+OPENBLAS_NUM_THREADS=1 python -m tools.liquid_workflow relax-internal-T \
   --output simulations/example_clb --dry-run
-OPENBLAS_NUM_THREADS=1 python -m tools.liquid_workflow quench \
+OPENBLAS_NUM_THREADS=1 python -m tools.liquid_workflow relax-internal-T \
   --output simulations/example_clb
 OPENBLAS_NUM_THREADS=1 python -m tools.liquid_workflow thermalize \
   --output simulations/example_clb --dry-run
 ```
 
-`quench` (internal quench, `tools/internal_quench.py`) removes excess intramolecular
+To run the whole preparation and thermalization with one command (prepare, relax,
+relax-internal-T, thermalize; finished phases are skipped when the same command is
+rerun, progress is recorded in `RUN/pipeline.json`):
+
+```bash
+OPENBLAS_NUM_THREADS=1 python -m tools.liquid_workflow run-all \
+  --molecule molecules/CLB.pdb --residue CLB --formula C6H5Cl \
+  --count 100 --density 1.098 --output simulations/example_clb 2>&1 | tee run-all.log
+```
+
+`relax` starts `stage_01_quench` from 300 K velocities for every atom (`RUN/warm_start/`; disable
+with `--no-warm-start`). Use `--stop-after prepare` (or `relax`, `relax-internal-T`) to pause for inspection, then
+rerun the command (the preparation arguments may be omitted once `preparation.json` exists).
+
+`relax-internal-T` (`tools/relax_internal_T.py`) removes excess intramolecular
 kinetic energy left by relaxation: each 0.5 ps cycle keeps molecular centre-of-mass
 velocities, redraws motion relative to each centre of mass at the bath temperature, and
 continues from the binary checkpoint with the stage_04 card unchanged. It stops when the
-tail-mean internal temperature is within 10 K of the target (at most 10 cycles); per-cycle
-provenance is written to `sandbox.trunk/internal_quench.json` and
-`sandbox.trunk/velocity_MM.source`. `thermalize` then starts from the last quench cycle.
+tail-mean internal temperature is within 3 K of the target (at most 10 cycles); per-cycle
+provenance is written to `sandbox.trunk/relax_internal_T.json` and
+`sandbox.trunk/velocity_MM.source`. `thermalize` then starts from the last relax-internal-T cycle.
 
-The final command checks preparation for the autonomous thermalization workflow; remove `--dry-run` to execute it. The autonomous protocol is distinct from the manually extended Test 41 equilibration run. Use `--help` for each CLI. Successful execution does not establish physical equilibration.
+The final command checks preparation for thermalization (20 ps pilot, 10 ps extensions within a 120 ps budget, then a 10 ps check at production coupling: 0.1 fs, 0.1 ps thermal and pressure coupling); remove `--dry-run` to execute it. Use `--help` for each CLI. Successful execution does not establish physical equilibration.
 
 ## Tests
 

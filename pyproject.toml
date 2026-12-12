@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dynemol-agent"
+version = "0.2.0"
+description = "Preparation, relaxation and thermalization of molecular liquids for the Dynemol MD engine"
+readme = "README.md"
+requires-python = ">=3.11"
+# Lower bounds only; requirements.txt records the exact versions verified in development.
+dependencies = [
+    "numpy>=2.0",
+    "scipy>=1.11",
+    "matplotlib>=3.8",
+    "ParmEd>=4.2",
+]
+
+[project.optional-dependencies]
+smiles = ["rdkit"]          # only for tools.smiles_to_pdb
+
+[project.scripts]
+dynemol-agent = "tools.liquid_workflow:main"        # prepare, relax, relax-internal-T, thermalize, run-all
+dynemol-agent-plot = "tools.visualization:main"
+
+[tool.setuptools]
+packages = ["tools"]

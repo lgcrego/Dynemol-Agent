@@ -1,7 +1,7 @@
 """Stagewise preparation, relaxation and thermalization of neutral molecular liquids.
 
-Reuses the existing Dynemol-Agent tools. No engine or controller modifications.
-Run prepare, inspect outputs, then relax, quench (optional, recommended) and
+Reuses the existing Dynemol-Agent tools; thermalization is tools.thermalization.
+Run prepare, inspect outputs, then relax, relax-internal-T (optional, recommended) and
 thermalize in that order.
 """
 import argparse
@@ -11,7 +11,6 @@ import json
 import math
 from pathlib import Path
 import re
-import subprocess
 import sys
 import shutil
 
@@ -131,8 +130,6 @@ def prepare(source, output, *, residue, count, density, temperature=300.,
         raise ValueError('Use a three-character uppercase non-water residue')
     if not all(math.isfinite(x) and x > 0 for x in (density, temperature, tolerance)) or not math.isfinite(pressure):
         raise ValueError('Invalid physical input')
-    if (temperature, pressure) != (300., 1.):
-        raise ValueError('Current autonomous controller requires 300 K and 1 atm')
     if not 2 <= count <= 9999 or not 1 <= seed <= 2147483647:
         raise ValueError('Invalid molecule count or packing seed')
     frcmods = tuple(Path(f).resolve(strict=True) for f in frcmods)
@@ -239,22 +236,45 @@ def load_preparation(root):
     return manifest
 
 
-def relax(root, launcher):
+def relax(root, launcher, warm_start=True, warm_start_seed=20261212):
+    """Preliminary relaxation. With warm_start, stage_01 reads velocities that put both
+    centre-of-mass and internal motion at the bath temperature (RUN/warm_start/);
+    otherwise Dynemol generates them (Tests 43-45: internal temperature 13-46 K at start)."""
     from .workflow import Stage, run_workflow
     m = load_preparation(root)
+    velocities = None
+    if warm_start:
+        from .relax_internal_T import write_warm_start
+        import hashlib
+        out = root/'warm_start'
+        if out.exists():   # relaxation rerun after a failure: reuse the recorded velocities
+            report = json.loads((out/'warm_start.json').read_text())
+            velocities = out/'velocity_MM.inpt'
+            if (hashlib.sha256(velocities.read_bytes()).hexdigest() != report['sha256']
+                    or report['temperature_K'] != float(m['temperature_K'])):
+                raise ValueError(f'{out} does not match its warm_start.json or the run temperature')
+        else:
+            velocities, report = write_warm_start(root, out, float(m['temperature_K']), warm_start_seed)
+        t = report['temperatures_K']
+        print(f"Warm start: COM {t['com_K']:.1f} K, internal {t['internal_K']:.1f} K "
+              f"({velocities})", flush=True)
     # Same first four preliminary stages as Test 26, not a glycerol-specific fit.
+    # stage_04 shortened from 20 to 5 ps (Test 43, rigid-molecule barostat): density,
+    # COM temperature and pressure plateau within 2 ps; the remaining slow drift is the
+    # internal temperature, which relax-internal-T corrects directly.
     settings = [
         ('stage_01_quench', .01, 1000, .00005, .00005),
         ('stage_02_relaxation', 1., 20000, .001, .001),
         ('stage_03_density', 10., 100000, .01, .0005),
-        ('stage_04_stabilize', 20., 200000, .01, .005),
+        ('stage_04_stabilize', 5., 50000, .01, .005),
     ]
     protocol = [Stage(name, duration, steps, dict(thermal_relaxation_time=tt,
                 pressure_relaxation_time=tp, MM_log_step=100, MM_frame_step=1000))
                 for name, duration, steps, tt, tp in settings]
     return run_workflow(root/'relaxation', root/'input.pdb',
                         [root/'forcefield/input.prm', root/f"forcefield/{m['residue']}.psf"],
-                        root/'card.inpt', protocol, system_kind='periodic', launcher=launcher)
+                        root/'card.inpt', protocol, system_kind='periodic', launcher=launcher,
+                        initial_velocities=velocities)
 
 
 def relaxation_endpoint(root):
@@ -264,51 +284,186 @@ def relaxation_endpoint(root):
     return root/'relaxation/stage_04_stabilize'
 
 
-def quench(root, launcher, dry_run, settings=None):
-    """Internal quench between relaxation and thermalization (tools.internal_quench)."""
-    from .internal_quench import run_quench, QuenchSettings
+def relax_internal_t(root, launcher, dry_run, settings=None):
+    """Internal-T relaxation between relaxation and thermalization (tools.relax_internal_T)."""
+    from .relax_internal_T import run_relax_internal_T, InternalTSettings
     m = load_preparation(root)
     if (root/'thermalization').exists():
-        raise ValueError('Thermalization already started; quench must precede it')
-    settings = settings or QuenchSettings(temperature_K=float(m['temperature_K']))
-    return run_quench(relaxation_endpoint(root), root/'quench',
+        raise ValueError('Thermalization already started; relax-internal-T must precede it')
+    settings = settings or InternalTSettings(temperature_K=float(m['temperature_K']))
+    return run_relax_internal_T(relaxation_endpoint(root), root/'relax_internal_T',
                       ['input.prm', f"{m['residue']}.psf"], launcher=launcher,
                       settings=settings, dry_run=dry_run)
 
 
 def thermalization_source(root):
-    """Quench endpoint if the quench stage was run, otherwise the relaxation endpoint."""
-    final = root/'quench/final.json'
+    """Endpoint of relax-internal-T if it was run, otherwise the relaxation endpoint."""
+    final = root/'relax_internal_T/final.json'
     if final.is_file():
         q = json.loads(final.read_text())
         if q.get('status') not in ('converged', 'not_required', 'max_cycles'):
-            raise ValueError(f"Internal quench did not finish: {q.get('status')}")
+            raise ValueError(f"Internal-T relaxation did not finish: {q.get('status')}")
         if q['status'] == 'max_cycles':
-            print('WARNING: internal quench reached its cycle limit without meeting the tolerance; '
+            print('WARNING: internal-T relaxation reached its cycle limit without meeting the tolerance; '
                   'thermalization continues from its last cycle.', flush=True)
         return Path(q['last_directory'])
-    if (root/'quench').exists():
-        raise ValueError('Quench directory exists without final.json (failed or interrupted); inspect it')
-    print('NOTE: no internal quench found; thermalizing from the relaxation endpoint.', flush=True)
+    if (root/'relax_internal_T').exists():
+        raise ValueError('relax_internal_T directory exists without final.json (failed or interrupted); inspect it')
+    print('NOTE: no internal-T relaxation found; thermalizing from the relaxation endpoint.', flush=True)
     return relaxation_endpoint(root)
 
 
-def thermalize(root, launcher, dry_run):
-    from .run_validation import check_run
+def thermalize(root, launcher, dry_run, production_check=True):
+    """Pilot, extensions and production-coupling check (tools.thermalization)."""
+    from .thermalization import run_thermalization, Settings
     m = load_preparation(root)
-    source = thermalization_source(root)
-    checked = check_run(source)
-    if not checked.ok:
-        raise ValueError('Invalid relaxation endpoint: ' + '; '.join(checked.errors))
-    if not (source/'sandbox.trunk/coords.out').is_file():
-        raise FileNotFoundError('Full-precision endpoint required')
-    # Reuse the original Test 34 CLI, including its fixed budget and policy.
-    command = [sys.executable, '-m', 'tools.autonomous_workflow',
-               '--restart-from', str(source), '--output', str(root/'thermalization'),
-               '--forcefield', 'input.prm', f"{m['residue']}.psf", '--launcher', launcher]
-    if dry_run:
-        command.append('--dry-run')
-    subprocess.run(command, check=True)
+    return run_thermalization(thermalization_source(root), root/'thermalization',
+                              ['input.prm', f"{m['residue']}.psf"], launcher=launcher,
+                              settings=Settings(run_check=production_check), dry_run=dry_run)
+
+
+def parse_formula(text):
+    if not text:
+        return None
+    pairs = re.findall(r'([A-Z][a-z]?)(\d*)', text)
+    if ''.join(e+n for e, n in pairs) != text:
+        raise ValueError('Invalid molecular formula')
+    formula = Counter()
+    for e, n in pairs:
+        formula[e.upper()] += int(n or '1')
+    return formula
+
+
+PHASES = ('prepare', 'relax', 'relax-internal-T', 'thermalize')
+
+
+def _now():
+    from datetime import datetime, timezone
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _phase_state(root, phase):
+    """'done', 'pending' or raise for an existing but unfinished phase directory."""
+    if phase == 'prepare':
+        if (root/'preparation.json').is_file():
+            return 'done'
+        if root.exists():
+            raise ValueError(f'{root} exists without preparation.json (failed preparation '
+                             'or not a run directory); inspect it and choose a new --output')
+        return 'pending'
+    if phase == 'relax':
+        if not (root/'relaxation').exists():
+            return 'pending'
+        try:
+            relaxation_endpoint(root)
+        except (OSError, ValueError, KeyError) as exc:
+            raise ValueError(f'{root/"relaxation"} is unfinished ({exc}); inspect it, '
+                             'then move it aside to rerun relaxation') from exc
+        return 'done'
+    if phase == 'relax-internal-T':
+        d = root/'relax_internal_T'
+        if not d.exists():
+            return 'pending'
+        if not (d/'final.json').is_file():
+            raise ValueError(f'{d} exists without final.json (failed or interrupted); '
+                             'inspect it, then move it aside to rerun this phase')
+        return 'done'
+    d = root/'thermalization'
+    if not d.exists():
+        return 'pending'
+    if not (d/'final_decision.json').is_file():
+        raise ValueError(f'{d} exists without final_decision.json; inspect it '
+                         '(move it aside to rerun thermalization)')
+    return 'done'
+
+
+def run_all(root, *, launcher='~/bin/run-SN.sh', prepare_kwargs=None, internal_settings=None,
+            skip_internal_T=False, stop_after=None, warm_start=True, production_check=True):
+    """Run prepare -> relax -> relax-internal-T -> thermalize, skipping finished phases.
+
+    Progress is recorded in RUN/pipeline.json. Rerunning the same command resumes after
+    the last finished phase; an unfinished phase directory stops the pipeline.
+    """
+    root = Path(root).expanduser().resolve()
+    if stop_after is not None and stop_after not in PHASES:
+        raise ValueError(f'stop_after must be one of {PHASES}')
+    log_path = root/'pipeline.json'
+    log = json.loads(log_path.read_text()) if log_path.is_file() else []
+
+    def record(entry):
+        log.append(entry)
+        if root.is_dir():
+            log_path.write_text(json.dumps(log, indent=2)+'\n')
+
+    for phase in PHASES:
+        if phase == 'relax-internal-T' and skip_internal_T:
+            print(f'=== {phase}: skipped (--skip-relax-internal-T)', flush=True)
+        elif _phase_state(root, phase) == 'done':
+            if phase == 'prepare':
+                m = load_preparation(root)
+                if prepare_kwargs:
+                    expected = dict(residue=prepare_kwargs['residue'], count=prepare_kwargs['count'],
+                                    reference_density_g_cm3=prepare_kwargs['density'])
+                    found = {k: m.get(k) for k in expected}
+                    if found != expected:
+                        raise ValueError(f'Existing preparation differs from the arguments: {found} != {expected}')
+            print(f'=== {phase}: already finished, skipping', flush=True)
+        else:
+            if phase == 'prepare' and not prepare_kwargs:
+                raise ValueError('No preparation found: give --molecule, --residue and --density')
+            entry = dict(phase=phase, started_at=_now())
+            print(f'=== {phase}: starting ({entry["started_at"]})', flush=True)
+            try:
+                if phase == 'prepare':
+                    prepare(**prepare_kwargs, output=root)
+                elif phase == 'relax':
+                    relax(root, launcher, warm_start=warm_start)
+                elif phase == 'relax-internal-T':
+                    relax_internal_t(root, launcher, False, internal_settings)
+                else:
+                    thermalize(root, launcher, False, production_check)
+            except BaseException as exc:
+                entry.update(status='interrupted' if isinstance(exc, KeyboardInterrupt) else 'failed',
+                             error=str(exc), ended_at=_now())
+                record(entry)
+                print(f'=== {phase}: {entry["status"]}: {exc}', flush=True)
+                raise
+            entry.update(status='completed', ended_at=_now())
+            record(entry)
+            print(f'=== {phase}: completed ({entry["ended_at"]})', flush=True)
+        if phase == stop_after:
+            print(f'=== stopping after {phase} as requested', flush=True)
+            return summarize_pipeline(root)
+    return summarize_pipeline(root)
+
+
+def summarize_pipeline(root):
+    """Print and return MD time per phase and the thermalization decision."""
+    summary = {}
+    hist = root/'relaxation/workflow_history.json'
+    if hist.is_file():
+        summary['relax_ps'] = sum(r.get('duration_ps', 0.) for r in json.loads(hist.read_text()))
+    final = root/'relax_internal_T/final.json'
+    if final.is_file():
+        f = json.loads(final.read_text())
+        summary.update(relax_internal_T_status=f.get('status'), relax_internal_T_cycles=f.get('cycles'),
+                       relax_internal_T_ps=f.get('relax_internal_T_ps'))
+    decision = root/'thermalization/final_decision.json'
+    if decision.is_file():
+        d = json.loads(decision.read_text())
+        summary.update(thermalization_ps=d.get('final_time_ps'),
+                       thermalization_action=d.get('decision', {}).get('action'),
+                       thermalization_reason=d.get('decision', {}).get('reason'))
+        check = d.get('production_check')
+        if check:
+            summary.update(production_check=check['status'], production_check_failing=check['failing'],
+                           production_check_ps=d['settings']['check']['duration_ps'])
+        summary['last_directory'] = d.get('last_directory')
+    times = [summary.get(k) or 0. for k in ('relax_ps', 'relax_internal_T_ps', 'thermalization_ps',
+                                            'production_check_ps')]
+    summary['total_md_ps'] = sum(times)
+    print('=== summary: ' + json.dumps(summary, indent=2), flush=True)
+    return summary
 
 
 def main():
@@ -327,40 +482,82 @@ def main():
     p.add_argument('--frcmod', action='append', type=Path, default=[],
                    help='Explicit supplementary parameter file; repeat to load in order')
     p.add_argument('--formula', help='Optional explicit formula, e.g. C3H8O3')
-    for phase in ('relax', 'quench', 'thermalize'):
+    for phase in ('relax', 'relax-internal-T', 'thermalize'):
         q = subs.add_parser(phase)
         q.add_argument('--output', required=True, type=Path)
         q.add_argument('--launcher', default='~/bin/run-SN.sh')
-        if phase in ('quench', 'thermalize'):
+        if phase == 'relax':
+            q.add_argument('--no-warm-start', action='store_true',
+                           help='let Dynemol generate stage_01 velocities')
+        if phase in ('relax-internal-T', 'thermalize'):
             q.add_argument('--dry-run', action='store_true')
-        if phase == 'quench':
+        if phase == 'thermalize':
+            q.add_argument('--no-production-check', action='store_true',
+                           help='skip the 10 ps check at production coupling')
+        if phase == 'relax-internal-T':
             q.add_argument('--cycle-ps', type=float, default=.5)
             q.add_argument('--max-cycles', type=int, default=10)
-            q.add_argument('--tolerance', type=float, default=10.)
+            q.add_argument('--tolerance', type=float, default=3.)
             q.add_argument('--seed', type=int, default=20261211)
+    r = subs.add_parser('run-all', help='prepare, relax, relax-internal-T and thermalize in one command')
+    r.add_argument('--output', required=True, type=Path)
+    r.add_argument('--launcher', default='~/bin/run-SN.sh')
+    r.add_argument('--molecule', type=Path, help='Required unless RUN is already prepared')
+    r.add_argument('--residue')
+    r.add_argument('--count', type=int, default=100)
+    r.add_argument('--density', type=float)
+    r.add_argument('--temperature', type=float, default=300.)
+    r.add_argument('--pressure', type=float, default=1.)
+    r.add_argument('--packing-tolerance', type=float, default=2.)
+    r.add_argument('--packing-seed', type=int, default=12345)
+    r.add_argument('--frcmod', action='append', type=Path, default=[])
+    r.add_argument('--formula')
+    r.add_argument('--cycle-ps', type=float, default=.5)
+    r.add_argument('--max-cycles', type=int, default=10)
+    r.add_argument('--internal-tolerance', type=float, default=3.)
+    r.add_argument('--internal-seed', type=int, default=20261211)
+    r.add_argument('--skip-relax-internal-T', action='store_true')
+    r.add_argument('--no-warm-start', action='store_true', help='let Dynemol generate stage_01 velocities')
+    r.add_argument('--no-production-check', action='store_true',
+                   help='skip the 10 ps check at production coupling')
+    r.add_argument('--stop-after', choices=PHASES)
     a = parser.parse_args()
-    if a.phase == 'prepare':
-        formula = None
-        if a.formula:
-            pairs = re.findall(r'([A-Z][a-z]?)(\d*)', a.formula)
-            if ''.join(e+n for e,n in pairs) != a.formula:
-                parser.error('Invalid molecular formula')
-            formula = Counter()
-            for e, n in pairs:
-                formula[e.upper()] += int(n or '1')
+    if a.phase == 'run-all':
+        from .relax_internal_T import InternalTSettings
+        try:
+            formula = parse_formula(a.formula)
+        except ValueError as exc:
+            parser.error(str(exc))
+        given = [a.molecule, a.residue, a.density]
+        if any(v is not None for v in given) and not all(v is not None for v in given):
+            parser.error('--molecule, --residue and --density go together')
+        kwargs = None if a.molecule is None else dict(
+            source=a.molecule, residue=a.residue, count=a.count, density=a.density,
+            temperature=a.temperature, pressure=a.pressure, tolerance=a.packing_tolerance,
+            seed=a.packing_seed, expected_formula=formula, frcmods=a.frcmod)
+        run_all(a.output, launcher=a.launcher, prepare_kwargs=kwargs,
+                internal_settings=InternalTSettings(a.temperature, a.cycle_ps, a.max_cycles,
+                                                    a.internal_tolerance, a.internal_seed),
+                skip_internal_T=a.skip_relax_internal_T, stop_after=a.stop_after,
+                warm_start=not a.no_warm_start, production_check=not a.no_production_check)
+    elif a.phase == 'prepare':
+        try:
+            formula = parse_formula(a.formula)
+        except ValueError as exc:
+            parser.error(str(exc))
         prepare(a.molecule, a.output, residue=a.residue, count=a.count,
                 density=a.density, temperature=a.temperature, pressure=a.pressure,
                 tolerance=a.tolerance, seed=a.seed, expected_formula=formula, frcmods=a.frcmod)
     elif a.phase == 'relax':
-        relax(a.output.resolve(strict=True), a.launcher)
-    elif a.phase == 'quench':
-        from .internal_quench import QuenchSettings
+        relax(a.output.resolve(strict=True), a.launcher, warm_start=not a.no_warm_start)
+    elif a.phase == 'relax-internal-T':
+        from .relax_internal_T import InternalTSettings
         root = a.output.resolve(strict=True)
-        settings = QuenchSettings(float(load_preparation(root)['temperature_K']), a.cycle_ps,
+        settings = InternalTSettings(float(load_preparation(root)['temperature_K']), a.cycle_ps,
                                   a.max_cycles, a.tolerance, a.seed)
-        quench(root, a.launcher, a.dry_run, settings)
+        relax_internal_t(root, a.launcher, a.dry_run, settings)
     else:
-        thermalize(a.output.resolve(strict=True), a.launcher, a.dry_run)
+        thermalize(a.output.resolve(strict=True), a.launcher, a.dry_run, not a.no_production_check)
 
 
 if __name__ == '__main__':

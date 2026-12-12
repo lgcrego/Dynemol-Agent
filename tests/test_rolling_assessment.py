@@ -1,7 +1,5 @@
-"""Rolling screening regressions; optional retrospective Test 27 replay."""
-import argparse
-import json
-from pathlib import Path
+"""Rolling screening regressions (trailing window across continuation segments)."""
+import unittest
 import numpy as np
 from tools.equilibration import RollingAssessment
 
@@ -44,38 +42,11 @@ def synthetic():
     print('failed validation, gaps, overlap and incompatible metadata rejected: PASS')
 
 
-def retrospective(root):
-    from tools.kalman_analysis import load_observations
-    root=Path(root)
-    records=json.loads((root/'workflow_history.json').read_text())
-    assert len(records)==12 and all(r['status']=='completed' and r['simulation_validated'] is True for r in records)
-    # Test 27 used the same fixed card and output grid in all segments.
-    def signature(r):
-        return tuple(sorted(''.join(line.split('!',1)[0].split()).lower()
-                      for line in r['effective_card'].splitlines() if '=' in line.split('!',1)[0]
-                      and line.split('=',1)[0].strip().lower() not in ('t_i','t_f','n_t')))
-    assert len({signature(r) for r in records})==1
-    data=load_observations(root,records=records,initial_time_ps=records[0]['start_time_ps'],
-                           allow_archived_validation=True)
-    windows={w:RollingAssessment(w) for w in (10,20,30)}
-    passes={w:[] for w in windows}
-    print('end_ps window_ps status internal_mean_K drift_K 2SE_K')
-    for i,r in enumerate(records):
-        mask=data.stage_index==i
-        for w,rolling in windows.items():
-            a=rolling.append(data.time_ps[mask],data.values[mask],r['assessment'])
-            s=a['statistics'].get('temperature_internal_K')
-            end=r['cumulative_time_ps']
-            print(f'{end:.2f} {w} {a["status"]}', '' if s is None else
-                  f'{s["mean"]:.4f} {s["drift"]:.4f} {2*s["block_se"]:.4f}')
-            if a['status']=='passes_screening': passes[w].append(round(end,2))
-    assert passes=={10:[176.01],20:[186.01],30:[]},passes
-    print('Test 27 retrospective screening: PASS')
+
+class RollingAssessmentTests(unittest.TestCase):
+    def test_synthetic_segments(self):
+        synthetic()
 
 
-if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--test27',type=Path)
-    args=p.parse_args()
-    synthetic()
-    if args.test27: retrospective(args.test27)
+if __name__ == '__main__':
+    unittest.main()

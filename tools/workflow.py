@@ -37,8 +37,11 @@ def print_thermal_summary(analysis):
 
 
 def run_workflow(workdir, structure, forcefield_files, card_template, protocol,
-                 *, system_kind=None, launcher='~/bin/run-SN.sh'):
-    """Execute a predefined sequence of MD stages, saving status changes."""
+                 *, system_kind=None, launcher='~/bin/run-SN.sh', initial_velocities=None):
+    """Execute a predefined sequence of MD stages, saving status changes.
+
+    `initial_velocities`: optional velocity_MM.inpt for the first stage (read_velocities=true).
+    """
     workdir = Path(workdir).resolve()
     forcefield_files = [Path(f).resolve() for f in forcefield_files]
     protocol = list(protocol)
@@ -78,11 +81,13 @@ def run_workflow(workdir, structure, forcefield_files, card_template, protocol,
             update_stage(workdir, history, record, status='preparing', started_at=timestamp())
             if previous is None:
                 updates = dict(stage.updates)
-                updates.update(t_i='0.d0', t_f=stage.duration_ps,
-                               n_t=stage.steps, read_velocities=False)
+                updates.update(t_i='0.d0', t_f=stage.duration_ps, n_t=stage.steps,
+                               read_velocities=initial_velocities is not None)
                 preparation = prepare_run(workdir=directory, structure=structure,
                     forcefield_files=forcefield_files, card_template=card_template,
-                    updates=updates, system_kind=system_kind)
+                    updates=updates, system_kind=system_kind, velocities=initial_velocities)
+                if initial_velocities is not None:
+                    record['initial_velocities'] = str(initial_velocities)
             else:
                 preparation = prepare_continuation(previous=previous, workdir=directory,
                     forcefield_files=[previous / f.name for f in forcefield_files],

@@ -4,7 +4,7 @@
 
 DynEMol research group · Department of Physics · Universidade Federal de Santa Catarina (UFSC)
 
-> Scope: classical molecular dynamics of neutral, fully flexible molecular liquids, with physics-informed adaptive thermalization. This is a research prototype, not a guarantee of thermodynamic equilibrium. This guide was checked against the archived source-audit snapshot preceding v0.1.0 and the reported successful 114-test recovery run; the private remote commit itself was not independently inspected.
+> Scope: classical molecular dynamics of neutral, fully flexible molecular liquids, with screened thermalization. This is a research prototype, not a guarantee of thermodynamic equilibrium. This guide was checked against the archived source-audit snapshot preceding v0.1.0 and the reported successful 114-test recovery run; the private remote commit itself was not independently inspected.
 
 ## Contents
 
@@ -14,19 +14,18 @@ DynEMol research group · Department of Physics · Universidade Federal de Santa
 4. [Quick start: chlorobenzene](#4-quick-start-chlorobenzene)
 5. [Molecular preparation and force fields](#5-molecular-preparation-and-force-fields)
 6. [Preliminary relaxation](#6-preliminary-relaxation)
-7. [Adaptive thermalization](#7-adaptive-thermalization)
+7. [Thermalization](#7-thermalization)
 8. [Physical and statistical assessment](#8-physical-and-statistical-assessment)
-9. [Budget extension and intervention](#9-budget-extension-and-intervention)
-10. [Analysis and visualization](#10-analysis-and-visualization)
-11. [Inputs, outputs and restart semantics](#11-inputs-outputs-and-restart-semantics)
-12. [Python interfaces and module map](#12-python-interfaces-and-module-map)
-13. [Validation and troubleshooting](#13-validation-and-troubleshooting)
-14. [Production, reproducibility and limitations](#14-production-reproducibility-and-limitations)
-15. [Further documentation](#15-further-documentation)
+9. [Analysis and visualization](#9-analysis-and-visualization)
+10. [Inputs, outputs and restart semantics](#10-inputs-outputs-and-restart-semantics)
+11. [Python interfaces and module map](#11-python-interfaces-and-module-map)
+12. [Validation and troubleshooting](#12-validation-and-troubleshooting)
+13. [Production, reproducibility and limitations](#13-production-reproducibility-and-limitations)
+14. [Further documentation](#14-further-documentation)
 
 ## 1. Overview
 
-Dynemol-Agent is a Python orchestration and analysis layer for the [Dynemol Fortran simulation engine](https://github.com/lgcrego/Dynemol). It prepares molecular systems, invokes external tools, organizes MD stages, validates outputs, estimates thermal and statistical properties, and selects continuation durations within a specified computational budget. Dynemol itself performs force evaluation and integration of the equations of motion. AmberTools supplies GAFF2 parameterization; Packmol generates initial configurations; ParmEd reads Amber topologies for conversion.
+Dynemol-Agent is a Python orchestration and analysis layer for the [Dynemol Fortran simulation engine](https://github.com/lgcrego/Dynemol). It prepares molecular systems, invokes external tools, organizes MD stages, validates outputs, estimates thermal and statistical properties, and extends thermalization in fixed segments within a specified computational budget. Dynemol itself performs force evaluation and integration of the equations of motion. AmberTools supplies GAFF2 parameterization; Packmol generates initial configurations; ParmEd reads Amber topologies for conversion.
 
 The scientific objective is to reduce manual supervision without replacing physical judgment with a fixed simulation duration. In particular, a molecular thermostat can regulate center-of-mass motion while internal molecular degrees of freedom remain far from equipartition. The agent treats these temperatures separately and does not use a filtered trend alone to certify equilibrium.
 
@@ -35,14 +34,15 @@ flowchart TD
     A[Single-molecule structure] --> B[AmberTools / ParmEd / Packmol]
     B --> C[Validated inputs and manifest]
     C --> D[Four-stage preliminary relaxation]
-    D --> E[Standard pilot and calibration]
-    E --> F[Completed MD segment]
-    F --> G[Execution validation and physical assessment]
-    G --> H{Boundary decision}
-    H -->|Continue within budget| I[Select next segment duration]
-    I --> F
-    H -->|Screening pass| J[Researcher reviews production readiness]
-    H -->|Budget exhausted| K[Review and authorize extension]
+    D --> R[Internal-temperature reset]
+    R --> E[20 ps thermalization pilot]
+    E --> G[Execution validation and screening of the trailing 20 ps]
+    G --> H{Decision}
+    H -->|Fails, budget left| I[10 ps extension]
+    I --> G
+    H -->|Passes| P[10 ps check at production coupling]
+    P --> J[Researcher reviews production readiness]
+    H -->|Budget exhausted| K[Review the failing criteria]
     H -->|Validation failure| L[Diagnose and preserve evidence]
 ```
 
@@ -72,7 +72,10 @@ For a new installation (do not recreate an existing working environment):
 python3 -m venv .venv
 source .venv/bin/activate
 python3 -m pip install -r requirements.txt
+python3 -m pip install -e .
 ```
+
+`pyproject.toml` declares the package (`tools`), its minimum dependency versions and two commands: `dynemol-agent` (same as `python3 -m tools.liquid_workflow`) and `dynemol-agent-plot` (same as `python3 -m tools.visualization`). `requirements.txt` keeps the exact versions verified in development. With the editable install, edits in the checkout take effect without reinstalling; the `python3 -m tools...` form keeps working from the repository root.
 
 Verified versions at the milestone:
 
@@ -109,23 +112,22 @@ The default launcher is `~/bin/run-SN.sh`. It must run synchronously from the st
 ```bash
 OPENBLAS_NUM_THREADS=1 python3 -m unittest discover -s tests -p 'test*.py' -v
 python3 -m tools.liquid_workflow --help
-python3 -m tools.pilot_workflow --help
+python3 -m tools.liquid_workflow run-all --help
 ```
 
-The v0.1.0 original and fresh-clone environments both reported 114 passing tests without skips. This checks the Python baseline, not the availability or physics of every external executable. If the real ParmEd test is skipped, check the active Python interpreter rather than accepting the skip as a full validation.
+The v0.1.0 original and fresh-clone environments both reported 114 passing tests without skips; after the December 2026 cleanup the suite has 77 tests. This checks the Python baseline, not the availability or physics of every external executable. If the real ParmEd test is skipped, check the active Python interpreter rather than accepting the skip as a full validation.
 
 ## 3. Repository organization
 
 | Path | Purpose |
 |---|---|
-| `tools/` | 40 Python modules implementing preparation, execution, analysis and control |
+| `tools/` | 18 Python modules implementing preparation, execution, analysis and control |
 | `tests/` | Regression tests and explicit scientific validation scripts |
 | `tests/fixtures/` | Reference topologies and coordinates, including CLB impropers |
-| `molecules/` | Molecular inputs (ACN, BUT, CLB, CYH, DMS, ETO, GOL, WAT), selected SDFs and DMS parameter override |
-| `docs/` | Engine guide, methods notes, known issues and replay reports |
+| `molecules/` | Molecular inputs (ACN, BNZ, BUT, CLB, CYH, DMS, ETO, GOL, WAT), selected SDFs and DMS parameter override |
+| `docs/` | Engine guide, protocol notes and known issues |
 | `requirements.txt` | Verified Python dependencies |
 | `simulations/` | Local generated simulation directories; excluded from Git |
-| `replay_*.json` | Archived controller replay reports, not executable checkpoints |
 
 Historical scripts were archived outside the active repository. The tracked WAT structure does not imply support for autonomous dissociative-water preparation. The neutral GAFF2 liquid workflow has a narrower scope than the engine.
 
@@ -155,6 +157,9 @@ Proceed only if preparation is successful and parameters and warnings have been 
 ```bash
 python3 -m tools.liquid_workflow relax --output "$RUN" --launcher "$LAUNCHER"
 python3 -m tools.visualization "$RUN/relaxation"
+python3 -m tools.liquid_workflow relax-internal-T --output "$RUN" \
+    --launcher "$LAUNCHER" --dry-run
+python3 -m tools.liquid_workflow relax-internal-T --output "$RUN" --launcher "$LAUNCHER"
 python3 -m tools.liquid_workflow thermalize --output "$RUN" \
     --launcher "$LAUNCHER" --dry-run
 ```
@@ -171,10 +176,22 @@ Review the result (these files appear after the applicable workflow finishes):
 
 ```bash
 python3 -m json.tool "$RUN/thermalization/final_decision.json"
-python3 -m tools.visualization "$RUN/thermalization/standard/adaptive"
+python3 -m tools.visualization "$RUN/thermalization"
 ```
 
-If no adaptive segments were needed, plot the pilot history instead. These commands operate on the normal `thermalization/standard` workflow; a separately prepared fixed-duration equilibration experiment may use a different directory and policy. The historical Test 41 relaxation completed all four stages; its subsequent physical equilibration was not established by the release unit tests.
+**One command.** `liquid_workflow run-all` runs the four phases in order and records each phase (start, end, status, error) in `RUN/pipeline.json`:
+
+```bash
+set -o pipefail
+python3 -u -m tools.liquid_workflow run-all \
+    --molecule molecules/CLB.pdb --residue CLB --formula C6H5Cl \
+    --count 100 --density 1.098 --output "$RUN" \
+    --launcher "$LAUNCHER" 2>&1 | tee "$RUN.run-all.log"
+```
+
+Rerunning the same command resumes: finished phases are skipped (an existing preparation must match `--residue`, `--count` and `--density`; the preparation arguments may then be omitted), while a phase directory left unfinished by a failure or interruption stops the pipeline with a message instead of being overwritten. `--stop-after {prepare,relax,relax-internal-T}` pauses for inspection; `--skip-relax-internal-T` thermalizes directly from `stage_04_stabilize`; `--no-warm-start` lets Dynemol generate the stage_01 velocities. Packing options are `--packing-tolerance`/`--packing-seed`; reset options are `--cycle-ps`, `--max-cycles`, `--internal-tolerance` and `--internal-seed`. The command ends with a summary of MD time per phase and the thermalization decision. The step-by-step commands above remain available and are preferable when each phase must be reviewed before the next starts.
+
+Observed with this sequence (rigid-molecule barostat, warm start not yet in use): chlorobenzene, cyclohexane and DMSO (Tests 44–46) all passed screening at the end of the 20 ps pilot, with 38.5–40.5 ps of MD in total.
 
 ## 5. Molecular preparation and force fields
 
@@ -207,7 +224,7 @@ This creates PDB and SDF files with explicit hydrogen atoms using ETKDGv3 embedd
 | `--formula` | Optional composition check (e.g. `C6H5Cl`) |
 | `--frcmod` | Explicit supplementary parameters; repeat in load order |
 
-Although temperature and pressure are command-line options, the current liquid preparation and adaptive driver explicitly require 300 K and 1 atm. The molecule count must be between 2 and 9,999 and the packing seed between 1 and 2,147,483,647. The cubic box side is calculated as `(N M 10^24 / (rho N_A))^(1/3)` Å, with molar mass M in g/mol and density rho in g/cm³. The code rounds the side to 0.001 Å and currently requires 20 < side < 100 Å (10 Å cutoff and reader limitations). Total atom count must fit the PDB serial field (≤99,999). Initial packing density is not an experimental prediction.
+Temperature and pressure are written to the card and used as screening targets; only 300 K and 1 atm have been tested. The molecule count must be between 2 and 9,999 and the packing seed between 1 and 2,147,483,647. The cubic box side is calculated as `(N M 10^24 / (rho N_A))^(1/3)` Å, with molar mass M in g/mol and density rho in g/cm³. The code rounds the side to 0.001 Å and currently requires 20 < side < 100 Å (10 Å cutoff and reader limitations). Total atom count must fit the PDB serial field (≤99,999). Initial packing density is not an experimental prediction.
 
 ### 5.3 Parameterization sequence
 
@@ -248,54 +265,65 @@ Periodic Amber impropers are exported separately from proper dihedrals (`!NIMPHI
 
 The log and frame strides are 100 and 1,000 integration steps. The time step is `1000*(t_f-t_i)/n_t` in fs when card times are in ps. Each stage has its own card, input structure, force-field files and outputs. The first starts from PDB coordinates; subsequent managed stages require the full-precision checkpoint and velocities. Execution validation precedes progression. The preparation card uses PBC, a 10 Å cutoff, Wolf damping 0.25, GAFF input and fully flexible species. See the engine guide for native syntax.
 
-A successful preliminary workflow means all four segments passed execution validation, not that the liquid has reached equilibrium. Very short quench segments and aggressive coupling are preparatory measures, not production settings. Inspect intermolecular contacts, temperatures, density, pressure, energy and structural integrity before proceeding.
+A successful preliminary workflow means all four segments passed execution validation, not that the liquid has reached equilibrium. Very short quench segments and aggressive coupling are preparatory measures, not production settings. Inspect intermolecular contacts, temperatures, density, pressure, energy and structural integrity before proceeding. After each stage the workflow prints the centre-of-mass, internal and atomic temperatures (final value and tail mean).
 
-## 7. Adaptive thermalization
+**Warm start (default).** Before `stage_01_quench`, `relax` writes `RUN/warm_start/velocity_MM.inpt` and `warm_start.json` and runs the first stage with `read_velocities = true`. The velocities are an atomic Maxwell–Boltzmann draw at the run temperature, split into molecular centre-of-mass and relative parts: the centre-of-mass part has zero total momentum and is scaled to (3M−3)k<sub>B</sub>T/2, the relative part to (3N−3M)k<sub>B</sub>T/2 (seed 20261212). Without it, Dynemol's generated velocities left the internal temperature at 13–46 K at the start of relaxation (Tests 43–45), and the molecular thermostat cannot supply internal energy; `relax-internal-T` then needed 6–9 cycles. A rerun of `relax` after a failure reuses the recorded file after checking its hash. `--no-warm-start` (on `relax` and `run-all`) restores Dynemol-generated velocities.
 
-### 7.1 Standard workflow
+### 6.1 Internal-temperature relaxation (`relax-internal-T`)
 
-`liquid_workflow thermalize` verifies the four completed preliminary stages and the last full-precision endpoint, then calls `autonomous_workflow`. The standard regime uses a 20 ps pilot, a 120 ps maximum total budget (including the pilot), a 0.2 fs time step, 0.1 ps thermal coupling, 0.05 ps pressure coupling, log stride 100 and frame stride 1,000. The maximum is 600,000 integration steps; the pilot consumes 100,000. The standard policy does not automatically change the physical regime.
+For molecular liquids Dynemol selects the molecular Berendsen thermostat, which rescales only centre-of-mass velocities. Kinetic energy in intramolecular motion (rotation and vibration) is neither removed nor supplied by the thermostat; it changes only through slow intra-/intermolecular energy transfer (time constant about 50–70 ps in Tests 40/41). Any internal excess or deficit left by preliminary relaxation therefore dominates thermalization time.
 
-The pilot calibrates the statistical model from its own observations. The adaptive phase evaluates completed segments using rolling raw-data screening, a streaming Kalman trend estimate and multiscale diagnostics. The standard segment durations are 5, 10 and 20 ps. At each boundary, the controller chooses a full segment that fits the authorized budget or stops. Unused time may remain if the next complete segment does not fit. A diagnostic estimate of additional time is not authorization to extend the run.
+`python3 -m tools.liquid_workflow relax-internal-T --output RUN` runs between `relax` and `thermalize` and corrects this directly (`tools/relax_internal_T.py`). Each cycle:
 
-### 7.2 Start from an existing native endpoint
+1. prepares a normal binary continuation of the previous run (stage_04 card unchanged: 0.1 fs, 0.01 ps thermal and 0.005 ps pressure coupling);
+2. rewrites `velocity_MM.inpt`: keeps every molecular centre-of-mass velocity, redraws motion relative to each centre of mass from a Maxwell–Boltzmann distribution at the bath temperature, removes each molecule's drawn net momentum and scales the result to exactly (3N−3M)k<sub>B</sub>T/2 (coordinates are not modified);
+3. runs 0.5 ps; vibrational potential and kinetic energy re-equipartition within about 10 fs, so the remaining internal excess or deficit roughly halves per cycle;
+4. stops when the tail-mean internal temperature is within the tolerance of the target.
 
-For a compatible, completed and validated classical MD segment, the high-level standard workflow is also available directly:
+| Option | Default | Meaning |
+|---|---:|---|
+| `--cycle-ps` | 0.5 | Cycle duration; must be a whole number of steps and a multiple of the log/frame strides |
+| `--max-cycles` | 10 | Upper limit; status `max_cycles` if reached (thermalization proceeds with a warning) |
+| `--tolerance` | 3 K | Accept when \|tail-mean internal T − target\| ≤ tolerance; a residual of a few kelvin appears as drift in the 20 ps thermalization pilot (5 K limit) |
+| `--seed` | 20261211 | Random stream; cycle *n* uses `[seed, n]` |
+| `--dry-run` | — | Validate source, topology and the first reset in a temporary directory; no MD |
 
-```bash
-python3 -m tools.autonomous_workflow \
-    --restart-from "$RUN/relaxation/stage_04_stabilize" \
-    --output simulations/clb_standard_new \
-    --forcefield input.prm CLB.psf --launcher "$LAUNCHER" --dry-run
-```
+Requirements: a managed binary endpoint (`sandbox.trunk/coords.out`), molecular thermostat, fully flexible species, and one PSF per species (masses are read from the `!NATOM` section). If the relaxation endpoint is already within tolerance the stage records `not_required` and runs no MD. Outputs go to `RUN/relax_internal_T/` (`workflow_history.json`, `final.json`, `cycle_NN/`); each cycle stores `sandbox.trunk/relax_internal_T.json` (temperatures before/after, seed, checksums) and `sandbox.trunk/velocity_MM.source` (velocities before the reset). The stage is optional: without it, `thermalize` starts from `stage_04_stabilize` and prints a note.
 
-Remove `--dry-run` to execute. Force-field arguments are basenames in the source directory. The output must not exist. For an existing source outside the liquid workflow, verify that the engine outputs, thermal metadata, restart state and force-field inputs meet the same requirements.
+Observed (chlorobenzene, 100 molecules, 10 K tolerance at the time): Test 42 (atom-scaling barostat) entered at 717 K internal and converged in 8 cycles (4 ps). Test 43 (rigid-molecule barostat, §6.2) entered cold, at 160 K, and converged in 5 cycles (2.5 ps): 160 → 223 → 266 → 280 → 289 → 292 K (tail means). In both tests thermalization passed screening after 30 ps (pilot plus one 10 ps segment). In Test 43 the pilot failed only on internal-temperature drift: block means rose from 293.9 to 298.3 K across the 20 ps window (6.0 K drift against the 5 K limit; 1.0 K over its last 10 ps) as the remaining 8 K deficit recovered. The default tolerance is therefore 3 K.
 
-### 7.3 Configurable pilot workflow
+### 6.2 Engine requirement: rigid-molecule barostat
 
-The lower-level pilot interface allows an explicitly selected budget and windows:
+In inter (molecular) barostat mode the pressure is built from the molecular virial, so the Berendsen box scaling must move molecular centres of mass rigidly. The original `barostat.f` scaled every atomic coordinate, stretching or compressing all bonds by the box strain at each step. During the aggressive early relaxation stages this injected large intramolecular energy (Test 42: internal temperature 75 → 1,916 K in `stage_01_quench`; 737 K at the end of `stage_04`) and left strained geometries that slowed density relaxation.
 
-```bash
-python3 -m tools.pilot_workflow \
-    --restart-from "$RUN/relaxation/stage_04_stabilize" \
-    --output simulations/clb_pilot_new --forcefield input.prm CLB.psf \
-    --pilot-ps 20 --maximum-time-ps 120 \
-    --assessment-window-ps 20 --calibration-window-ps 20 \
-    --launcher "$LAUNCHER" --dry-run
-```
+The revised `barostat.f` translates each non-DWFF molecule rigidly in inter mode (centre of mass computed with minimum-image unwrapping relative to the molecule's first atom; atoms rebuilt from unwrapped positions before wrapping into the new box) and keeps atomic scaling in intra mode and for DWFF molecules. It also stops with an explicit error when the scaling factor would be nonpositive instead of producing NaN. With it, Test 43 never exceeded 251 K internal during relaxation and reached a density of 1.110 g/cm³ by `stage_04` (Test 42: 1.075). Use an engine build that includes this change for liquid preparation.
 
-Alternatively use `--input-dir` for prepared card, PDB, velocities and force-field inputs. These two source options are mutually exclusive. This lower-level route does not necessarily impose the standard regime's physical settings; review the source card and preflight report. Durations must be compatible with the integration and output grids. `adaptive_workflow` is available for branching from a uniquely identified completed stage in a saved workflow history (`--source`, `--seed-stage`, `--output`, `--forcefield`, `--calibration auto|legacy`, `--maximum-time-ps`, `--assessment-window-ps`, `--calibration-window-ps`, `--launcher`, `--dry-run`). Legacy calibration requires the historical calibration file; prefer automatic calibration for a new compatible pilot. Always give explicit paths rather than relying on historical test defaults.
+## 7. Thermalization
 
-### 7.4 Interpret the final decision
+### 7.1 Procedure
 
-| Action | Meaning | User response |
+`liquid_workflow thermalize` (module `tools/thermalization.py`) starts from the last `relax_internal_T` cycle when that stage has finished (`converged`, `not_required` or `max_cycles`), refuses a `relax_internal_T` directory without `final.json`, and otherwise starts from `stage_04_stabilize`. Every segment is a binary continuation of the previous one with the same Berendsen NPT card; only timing and coupling change. Targets (temperature, pressure) come from the card.
+
+| Phase | Duration | Time step | Thermal / pressure coupling | Repeats |
+|---|---:|---:|---:|---|
+| `stage_00_pilot` | 20 ps | 0.2 fs | 0.1 / 0.05 ps | once |
+| `stage_NN_extension` | 10 ps | 0.2 fs | 0.1 / 0.05 ps | until the trailing 20 ps window passes or the 120 ps budget (pilot included) is used |
+| `production_check` | 10 ps | 0.1 fs | 0.1 / 0.1 ps | once, after a pass |
+
+Log and frame strides are 100 and 1,000 steps. After each pilot or extension, the trailing 20 ps window (across segment boundaries) is screened with the criteria of §8.2. When it fails, the log names the failing criteria and, for a failing temperature, the time to reach the target at its current linear rate (or that it is not approaching the target). This estimate is informative only.
+
+### 7.2 Production-coupling check
+
+After a pass, one 10 ps segment runs at the production settings (0.1 fs, 0.1 ps thermal and pressure coupling). It is screened on its own 10 ps window (five 2 ps blocks) and each observable's mean is compared with the passing thermalization window (shift ± combined 2 SE). The check reports; it never changes the run. If it passes, `last_directory` in `final_decision.json` is the check segment, which is the recommended starting point for production; if it fails, `last_directory` remains the thermalized segment and the failing criteria are printed for review. `--no-production-check` (on `thermalize` and `run-all`) skips it.
+
+### 7.3 Final decision
+
+| `decision.action` | Meaning | User response |
 |---|---|---|
-| `continue` | More sampling needed; next full segment authorized | Allow workflow to proceed |
-| `passes_screening` | All required conventional criteria passed | Review physical observables before production |
-| `stop_budget` | Next full segment would exceed budget | Inspect outstanding criteria; authorize more time only if justified |
-| `stop_validation` | Numerical, metadata or physical validation failed | Diagnose; do not blindly resume |
+| `passes_screening` | The trailing 20 ps window passed all criteria | Review the production check and physical observables before production |
+| `stop_budget` | 120 ps used without a pass | Inspect the failing criteria and time series; extend only if justified (a new thermalization from the last segment) |
 
-The controller also applies raw density limits of 0.3–1.5 g/cm³ by default. These are prototype guardrails, not physical acceptance ranges for every liquid. A liquid outside these bounds is not supported by the unmodified standard policy even if its density is physically reasonable.
+A validation failure (launcher, numerical or thermal-description error) stops the workflow with an exception, records the stage as failed in `workflow_history.json` and writes `failure.json`. `--dry-run` prepares the pilot in a temporary directory and prints the plan without running MD.
 
 ## 8. Physical and statistical assessment
 
@@ -312,7 +340,7 @@ For a fully flexible unconstrained system with N atoms and M molecules, the supp
 
 ### 8.2 Conventional screening
 
-The code uses equal-size nonoverlapping blocks, block means, estimated standard errors and linear drift across block centers. The default stage assessment uses the last half of the stage, five blocks and at least 1 ps per block; rolling assessment combines compatible raw observations in a configurable window (20 ps in the standard workflow). Do not treat individual MD samples as independent.
+The code uses equal-size nonoverlapping blocks, block means, estimated standard errors and linear drift across block centers. The default stage assessment uses the last half of the stage, five blocks and at least 1 ps per block; rolling assessment combines compatible raw observations across segments in a trailing window (20 ps for thermalization, 10 ps for the production check). Do not treat individual MD samples as independent.
 
 | Observable / check | Default requirement |
 |---|---|
@@ -327,93 +355,18 @@ The code uses equal-size nonoverlapping blocks, block means, estimated standard 
 
 Density is screened for stationarity and uncertainty, not agreement with the initial reference density. These tests are conservative operational criteria, not formal proofs of equilibrium or independently calibrated confidence intervals. A passed screen does not exclude slow conformational or structural relaxation. The Berendsen method is useful for relaxation but does not generate exact canonical/isothermal-isobaric fluctuation statistics; choose an appropriate production ensemble for the target observable.
 
-### 8.3 Kalman inference and multiscale scheduling
+## 9. Analysis and visualization
 
-The streaming estimator tracks levels and rates for five observables: center-of-mass temperature, internal temperature, density, pressure and potential energy per molecule (eV/molecule; see `kalman_analysis.py` for ordering). It normalizes observations, estimates measurement covariance from calibration and adapts process noise using innovation diagnostics. It saves its state, covariance, adaptation state and settings for consistent continuation. Filtering is a trend diagnostic, not a replacement for physical validation or raw statistical screening.
-
-The multiscale controller preserves the local 5 ps trend and separately examines 20/40 ps trends and up to 80 ps fitting windows. It uses compatible, nonoverlapping historical block means, resetting on physical-regime changes or incompatible histories. The long-term diagnostic uses approximate HAC slope intervals and compares constant, linear and fixed-target exponential fits. Extrapolation is withheld when fit quality, identifiability, residual correlation, cross-window consistency or target-crossing checks fail. Supported estimates concern entry into a temperature band, not the full equilibrium time.
-
-The scheduling hierarchy is important: validation and raw-density bounds first; conventional screening determines termination; only outstanding criteria influence lag selection; the shortest requested lag wins. Local departures prompt earlier reassessment; clear long-term approach far from the target may justify a longer segment. Insufficient history retains the missing-duration rule. The normal lag is used when evidence is unresolved. Fine mode uses 2.5/5/10 ps lags, but is never entered automatically. See [multiscale controller notes](README_multiscale_controller.md) and [relaxation analysis](README_relaxation_analysis.md) for assumptions and retrospective evidence.
-
-## 9. Budget extension and intervention
-
-### 9.1 Extend a completed budget-limited workflow
-
-The resume tool extends a completed, consistent `stop_budget` pilot/adaptive workflow **in place**. It is not a general crash-recovery tool. Pass the inner `standard` directory containing `pilot_config.json`, `pilot/`, `adaptive/` and `final_decision.json`, not the outer thermalization directory.
-
-```bash
-REGIME="$RUN/thermalization/standard"
-python3 -m tools.resume_workflow --workflow "$REGIME" \
-    --additional-ps 20 --dry-run
-```
-
-After reviewing the preflight, repeat without `--dry-run`. Alternatively specify `--additional-steps 100000` (20 ps at 0.2 fs); do not combine the two options. The default extension is 20 ps. The new maximum is measured from the actual completed boundary and must exceed the previous maximum. The tool verifies stage timing, physical settings, force fields, saved diagnostics, raw observations and filter checkpoint. It archives the old final decision and uses an exclusive `resume_in_progress.json` marker to prevent simultaneous extensions. Do not remove this marker to bypass a failed resume. Preserve the original data and investigate.
-
-Resume retains the saved physical regime and calibration, while the currently installed controller policy governs future decisions. Record the software revision before an extension. Inspect the inner regime's updated final decision; the outer autonomous summary is not automatically rewritten by this tool.
-
-### 9.2 Explicit intervention
-
-Thermal stagnation is advisory in the standard workflow. Changing timestep, coupling or thermostat is a scientific intervention, not a budget extension. A new branch must have a distinct output directory and independent assessment history. The prescribed fine-regime interface is:
-
-```bash
-python3 -m tools.intervention_workflow \
-    --restart-from /path/to/validated/stage \
-    --calibration-file "$REGIME/adaptive/automatic_calibration.json" \
-    --output simulations/clb_fine_experiment \
-    --forcefield input.prm CLB.psf --maximum-time-ps 22.5 \
-    --launcher "$LAUNCHER" --dry-run
-```
-
-This experimental interface uses a 5 ps pilot, 0.1 fs timestep, 0.1 ps thermostat/barostat coupling, log stride 200, frame stride 1,000 and fine lags of 2.5/5/10 ps. Previous calibration supplies provisional scales, not a merged trajectory or restored filter. The legacy `intervention_branch --standard REGIME --output NEW --dry-run` planner replays the old eligibility policy and may reject the history if no eligible boundary exists. It is retained for explicit experiments, not the normal automatic controller.
-
-## 10. Analysis and visualization
-
-### 10.1 Raw workflow plots
+### 9.1 Raw workflow plots
 
 ```bash
 python3 -m tools.visualization "$RUN/relaxation" --format png --dpi 300
-python3 -m tools.visualization "$REGIME/pilot" --format pdf
-python3 -m tools.visualization "$REGIME/adaptive" --format png
+python3 -m tools.visualization "$RUN/thermalization" --format png
 ```
 
-The input is a directory containing `workflow_history.json`, not an arbitrary simulation parent. Figures are saved under its `analysis/` subdirectory; rerunning may replace figures of the same name. Completed stages are plotted with cumulative time and stage boundaries. Missing data may be omitted with warnings. The raw nuclear and thermodynamic logs may have different sample grids; respect those grids. Thermal reconstruction requires verified metadata. If no completed adaptive stages exist, use the pilot history instead.
+The input is a directory containing `workflow_history.json`, not an arbitrary simulation parent. Figures are saved under its `analysis/` subdirectory; rerunning may replace figures of the same name. Completed stages are plotted with cumulative time and stage boundaries. Missing data may be omitted with warnings. The raw nuclear and thermodynamic logs may have different sample grids; respect those grids. Thermal reconstruction requires verified metadata.
 
-### 10.2 Temperature dynamics and Kalman diagnostics
-
-For compatible completed histories with uniform observation intervals:
-
-```bash
-python3 -m tools.temperature_dynamics "$REGIME/adaptive" \
-    --output simulations/clb_temperature_analysis --max-lag 20 --compare-kalman
-python3 -m tools.kalman_visualization "$REGIME/adaptive" --segmented
-```
-
-`temperature_dynamics` supports a cumulative `--start` time and analyzes correlations and running means; omit `--compare-kalman` when saved filter data are unavailable. A new output directory is required. The segmented visualization reads saved adaptive segments rather than rerunning the filter. For exploratory offline filtering, use the commands below; review each module's `--help` for its output options:
-
-| Module | Interface and purpose |
-|---|---|
-| `kalman_analysis` | `WORKDIR [--allow-archived-validation]`: observation loading and trend analysis |
-| `kalman_noise` | `WORKDIR [--allow-archived-validation]`: noise diagnostics |
-| `kalman_replay` | `WORKDIR --averaging 0 0.5 1 --L 2 5 10`: retrospective parameter sweep |
-| `kalman_adaptive` | `WORKDIR --averaging 0 0.5 1 --L 5`: adaptive noise experiments; optional `--diagonal-R` |
-| `kalman_visualization` | `WORKDIR --averaging 0 --L 5`: visualization of replay; optional `--segmented` for saved results |
-
-Archived-validation options are for retrospective analysis; never use them to certify a live run that failed validation.
-
-### 10.3 Replay saved relaxation histories
-
-```bash
-python3 -m tools.replay_relaxation \
-    "$REGIME/pilot/workflow_history.json" \
-    "$REGIME/adaptive/workflow_history.json" \
-    --target 300 --output simulations/clb_relaxation_replay.json
-python3 -m tools.autonomous_workflow \
-    --replay "$REGIME/adaptive/workflow_history.json"
-```
-
-The first command replays multiscale diagnostics at saved boundaries without running MD; the second audits legacy stagnation advice. Do not supply duplicate history snapshots or mix standard and intervention branches. `validate_relaxation_histories SOURCE_DIR --output REPORT.json` supports recognized historical layouts/archives; examine its results for omitted histories. Archived replay is conditional on the existing trajectories and does not measure savings from counterfactual segment choices.
-
-## 11. Inputs, outputs and restart semantics
+## 10. Inputs, outputs and restart semantics
 
 The standard liquid directory is organized as follows (selected files, not exhaustive):
 
@@ -431,22 +384,18 @@ RUN/
     stage_02_relaxation/
     stage_03_density/
     stage_04_stabilize/
+  warm_start/                    velocity_MM.inpt and warm_start.json for stage_01 (§6)
+  relax_internal_T/              optional internal-temperature reset (§6.1)
+    workflow_history.json
+    final.json
+    cycle_01/ ... cycle_NN/      sandbox.trunk/relax_internal_T.json, velocity_MM.source
   thermalization/
-    final_decision.json          outer summary after standard workflow
-    standard/
-      pilot_config.json
-      final_decision.json
-      pilot/
-        workflow_history.json
-        stage_00_pilot/
-      adaptive/
-        adaptive_config.json
-        automatic_calibration.json
-        workflow_history.json
-        final_decision.json
-        seed_checkpoint.json
-        seed_kalman.csv
-        ... completed adaptive stage directories ...
+    config.json                  settings, targets and source
+    workflow_history.json        one record per segment, with its screening result
+    final_decision.json          decision, production check, last_directory
+    stage_00_pilot/
+    stage_01_extension/ ...      only if the pilot did not pass
+    production_check/
 ```
 
 Each managed MD stage has its own input and output files. Important files include:
@@ -459,23 +408,23 @@ Each managed MD stage has its own input and output files. Important files includ
 | `velocity_MM.inpt` / `velocity_MM.out` | Velocity input / endpoint output |
 | `sandbox.trunk/coords.inpt` / `coords.out` | Full-precision coordinate restart input / output |
 | `agent_restart.json` | Input mode, version and input checkpoint hash when binary |
+| `sandbox.trunk/relax_internal_T.json`, `sandbox.trunk/velocity_MM.source` | relax-internal-T cycle provenance and the velocities before the reset |
 | `launcher_run.log` / `launcher_preview.log` | Captured launcher console output |
 | `log.trunk/MM_log.out` | Native MM execution log |
 | `log.trunk/thermal_metadata.dat` | Effective thermal degrees of freedom and thermostat type |
 | `ancillary.trunk/nuclear_dyn.dat` | Nuclear temperature and energies |
 | `ancillary.trunk/thermodynamics.dat` | Thermodynamic series including density and pressure |
 | `frames.pdb` | Saved molecular configurations |
-| `kalman.csv`, `kalman_checkpoint.json` | Saved adaptive diagnostics and filter state where applicable |
 
 The launcher uses `AGENT=ON` and sets `AGENT_RESUME=ON` for binary input, `OFF` otherwise. The coordinate checkpoint is validated for its format, expected atom count and applicable step/checksum. Binary continuation requires matching velocities and `read_velocities=true`. The formatted PDB remains necessary for topology and atom identity. Do not substitute a rounded PDB endpoint for a missing managed binary checkpoint. Legacy PDB initialization is explicitly distinguished and may be permitted for a compatible legacy source; it is not a silent fallback for broken managed runs.
 
 Execution validation checks logs, numerical values, step grids, final frame, velocity and restart artifacts. It is not a guarantee of bitwise continuous trajectories or equilibrium. The Test 34 controlled restart experiment established binary transfer and matching initial potential at the tested boundary, not identical long-time trajectories; chaotic divergence and thermostat/barostat state require care.
 
-Workflow histories contain effective cards, statuses, timing, warnings/errors, validation flags, analysis, decisions and elapsed physical time. Read the last completed record and the final decision together. Do not edit saved histories to force a pass. Absolute source paths are present in some configuration/history files; moving a run can break resume validation even when the raw data remain readable.
+Workflow histories contain effective cards, statuses, timing, warnings/errors, validation flags, analysis, decisions and elapsed physical time. Read the last completed record and the final decision together. Do not edit saved histories to force a pass. Absolute source paths are present in some configuration/history files; keep runs in place or account for this when moving them.
 
-## 12. Python interfaces and module map
+## 11. Python interfaces and module map
 
-### 12.1 Low-level execution
+### 11.1 Low-level execution
 
 For custom workflows, use the Python interfaces rather than constructing a stage by hand. This example assumes that `RUN` is already prepared and contains the named inputs. It launches a new calculation only if you explicitly call `run`.
 
@@ -506,27 +455,26 @@ for warning in result.warnings:
 
 For a custom continuation from a validated source, `tools.continuation.prepare_continuation(previous, workdir, forcefield_files, duration_ps=..., steps=..., system_kind='periodic')` assembles a new directory from the endpoint. Then inspect and run separately. `tools.workflow.Stage` and `run_workflow` support a prescribed multi-stage protocol. Review the source signatures and tests for advanced use; these research interfaces are not a stable public API contract.
 
-### 12.2 Module inventory (40 modules)
+### 11.2 Module inventory (18 modules)
 
 | Subsystem | Modules (under `tools/`, suffix `.py` omitted) |
 |---|---|
 | Structure and parameterization | `smiles_to_pdb`, `pdb_utils`, `packmol`, `ambertools`, `dynemol_ff` |
 | Engine integration | `dynemol`, `card_validation`, `continuation`, `run_validation` |
-| Workflow orchestration | `liquid_workflow`, `workflow`, `workflow_history`, `workflow_reporting`, `pilot_workflow`, `adaptive_workflow`, `autonomous_workflow`, `resume_workflow`, `intervention_workflow`, `intervention_branch` |
-| Physical analysis and decisions | `analysis`, `thermal`, `equilibration`, `controller`, `controller_lag`, `controller_trends`, `physical_controller`, `multiscale_controller`, `relaxation_analysis` |
-| Kalman and noise estimation | `kalman`, `kalman_analysis`, `kalman_noise`, `kalman_adaptive`, `kalman_recalibration`, `kalman_replay`, `kalman_visualization` |
-| Diagnostics and replay | `visualization`, `temperature_dynamics`, `thermostat_study`, `replay_relaxation`, `validate_relaxation_histories` |
+| Workflow orchestration | `liquid_workflow`, `workflow`, `relax_internal_T`, `thermalization`, `workflow_history` |
+| Physical analysis and screening | `analysis`, `thermal`, `equilibration` |
+| Diagnostics | `visualization` |
 
 The command-line drivers are invoked with `python3 -m tools.MODULE` from the repository root. Many modules are libraries, not CLI applications; use the source and unit tests for their functions. The legacy experiment scripts should not be mistaken for the recommended workflow entry points.
 
-## 13. Validation and troubleshooting
+## 12. Validation and troubleshooting
 
-### 13.1 Regression and scientific tests
+### 12.1 Regression and scientific tests
 
 ```bash
 OPENBLAS_NUM_THREADS=1 python3 -m unittest discover -s tests -p 'test*.py' -v
 OPENBLAS_NUM_THREADS=1 python3 -m unittest discover -s tests -p 'test_improper_export.py' -v
-OPENBLAS_NUM_THREADS=1 python3 -m unittest discover -s tests -p 'test_multiscale_controller.py' -v
+OPENBLAS_NUM_THREADS=1 python3 -m unittest discover -s tests -p 'test_thermalization.py' -v
 ```
 
 The CLB improper fixture exercises actual Amber topology conversion when ParmEd is installed. The optional independent force test compiles the engine's dihedral routine with a test harness (requires gfortran):
@@ -535,9 +483,9 @@ The CLB improper fixture exercises actual Amber topology conversion when ParmEd 
 python3 tests/validate_improper_forces.py /path/to/Dynemol/f_dihed.f
 ```
 
-Locate the actual routine in your engine checkout. This does not imply the full Intel-dependent engine can be built with gfortran. Explicit runtime validation scripts, such as `validate_agent_restart_runtime.py` and `validate_restart_continuity.py`, run scientific calculations and are not interchangeable with inexpensive unit tests. Inspect their source/options and use independent directories. The ACN thermostat study is an experiment with prescribed ensemble settings; it is not a supported automatic intervention.
+Locate the actual routine in your engine checkout. This does not imply the full Intel-dependent engine can be built with gfortran. Explicit runtime validation scripts, such as `validate_agent_restart_runtime.py` and `validate_restart_continuity.py`, run scientific calculations and are not interchangeable with inexpensive unit tests. Inspect their source/options and use independent directories.
 
-### 13.2 Troubleshooting table
+### 12.2 Troubleshooting table
 
 | Symptom | Diagnosis / action |
 |---|---|
@@ -553,17 +501,18 @@ Locate the actual routine in your engine checkout. This does not imply the full 
 | Final frame atom identity/order mismatch | Check actual atom identity fields, residue numbering and ordering; Dynemol PDB element field may not be reliable in output; do not bypass genuine ordering errors |
 | Missing binary checkpoint or velocities | Incomplete or incompatible engine output; inspect agent support, preserve evidence, do not downgrade silently to PDB |
 | Missing thermal metadata | Verify engine build and thermal mode; archived analysis does not authorize a live screening pass |
-| COM temperature near 300 K, internal temperature high | Not yet equipartition; examine raw temperatures, energy and long-time drift; review further budget or separately justified intervention |
+| COM temperature near 300 K, internal temperature far from it (hot or cold) | Not yet equipartition; run `relax-internal-T` before thermalization (§6.1); confirm the engine uses the rigid-molecule barostat (§6.2) |
+| `barostat.f: volume scaling factor <= 0` | Pressure far from target with a very short pressure coupling time; increase `pressure_relaxation_time` for that stage or inspect the starting geometry for overlaps |
 | `stop_budget` with unused time | Next full segment exceeds budget; check remaining time and authorize an explicit extension if appropriate |
-| Resume rejects checkpoint/history or reports marker | Preserve files; investigate incomplete execution, path changes or mismatched settings; no general crash recovery is implemented |
+| Production check fails | Compare the shifts with the thermalization window; a shift larger than its 2 SE points to coupling sensitivity; review before production |
 
-## 14. Production, reproducibility and limitations
+## 13. Production, reproducibility and limitations
 
-### 14.1 Before production
+### 13.1 Before production
 
-After `passes_screening`, review raw and filtered time series, internal and atomic temperatures, density, pressure, potential energy, molecular geometry and relevant structural observables (e.g. RDFs, orientational or conformational distributions). Compare independent replicas and assess autocorrelation and effective sample sizes for the actual scientific quantity. Select an ensemble, time step, coupling, duration and output stride appropriate for production. Prepare a new validated continuation with an explicitly chosen card; v0.1.0 does not automatically certify or launch a general production workflow. Keep the equilibration endpoint and its parameters unchanged as provenance.
+After `passes_screening`, review raw time series, internal and atomic temperatures, density, pressure, potential energy, molecular geometry and relevant structural observables (e.g. RDFs, orientational or conformational distributions). Compare independent replicas and assess autocorrelation and effective sample sizes for the actual scientific quantity. Select an ensemble, time step, coupling, duration and output stride appropriate for production. Prepare a new validated continuation with an explicitly chosen card; v0.1.0 does not automatically certify or launch a general production workflow. Keep the equilibration endpoint and its parameters unchanged as provenance.
 
-### 14.2 Record and preserve
+### 13.2 Record and preserve
 
 For each significant simulation, record both software commits, the engine build and launcher, external tool versions, Python environment, input checksums, parameter sources, molecular composition, seeds, ensemble, physical settings, all stage cards and outputs, budget changes and final decisions. Suggested commands (replace the engine path):
 
@@ -575,27 +524,24 @@ python3 -m pip freeze
 command -v packmol antechamber parmchk2 tleap
 ```
 
-Keep the agent repository and the Fortran repository under separate version control. Back up generated simulations, particularly binary coordinates, velocities, raw observations, stage histories and calibration/filter state, outside Git. A Git clone recovers tracked code and fixtures, not ignored simulation trajectories or locally installed executables. Verify restoration from backups and retain original paths or account for path-sensitive resume checks. Never commit access tokens, private keys or secrets in run configurations.
+Keep the agent repository and the Fortran repository under separate version control. Back up generated simulations, particularly binary coordinates, velocities, raw observations, stage histories and final decisions, outside Git. A Git clone recovers tracked code and fixtures, not ignored simulation trajectories or locally installed executables. Verify restoration from backups and retain original paths. Never commit access tokens, private keys or secrets in run configurations.
 
-### 14.3 Scientific limitations
+### 13.3 Scientific limitations
 
 - Validation is strongest for the tested neutral, fully flexible molecular liquids; mixtures, ions, constrained systems, reactive water, arbitrary targets and nonadiabatic/QM/MM automation are not established by this release.
-- Current standard adaptive driver is limited to 300 K, 1 atm and prototype density bounds. The liquid preparation interface also enforces these temperature and pressure targets.
+- Targets are read from the card; preparation accepts other temperatures and pressures, but only 300 K and 1 atm have been tested.
 - GAFF2 conversion rejects interactions that cannot be represented by the engine. DYN-001 explicit 1–4 LJ handling remains open; DYN-002 optimization robustness and DYN-003 PDB format are documented limitations.
-- Time-series uncertainties and relaxation extrapolations are approximate. Retrospective controller audits do not establish prospective accuracy, generalization or actual computational savings.
+- Block uncertainties and the time-to-target estimate are approximate.
 - A successful launcher exit, numerical validation, screening pass and scientific production readiness are distinct milestones. A fixed-duration run is not necessarily equilibrated.
-- Standard control changes segment duration, not force-field parameters, thermostat, timestep or budget autonomously. Intervention is explicit and experimental.
-- Python regression tests do not validate all combinations of external tools and engine branches. The documented baseline passed 114 tests in the original environment and independent GitHub clone; the examples in this guide were source-checked but not newly executed against the external MD engine.
+- `relax-internal-T` applies to molecular-thermostat, fully flexible liquids; it resets internal velocities and does not modify coordinates, force field or thermostat. Its convergence rule uses tail means of 0.5 ps cycles.
+- Thermalization extends in fixed 10 ps segments; it does not change force-field parameters, thermostat, time step or budget autonomously, and the production check reports without acting.
+- Python regression tests do not validate all combinations of external tools and engine branches. The documented baseline passed 114 tests in the original environment and independent GitHub clone, 131 after the addition of `relax-internal-T`, and 77 after the December 2026 cleanup; the examples in this guide were source-checked but not newly executed against the external MD engine.
 
-## 15. Further documentation
+## 14. Further documentation
 
 - [Dynemol engine user guide](Dynemol_user_guide.pdf): native engine installation, card keywords, input/output formats and background.
 - [Known issues](known_issues.md) and [simulation protocol](simulation_protocol.md): engine limitations and isolated force-field numerical validation settings (not condensed-phase production settings).
 - [Improper export](README_improper_export.md): torsion mapping, constraints and numerical validation.
-- [History correction](README_history_correction.md): interpretation of saved stage histories.
-- [Relaxation analysis](README_relaxation_analysis.md): statistical diagnostics and retrospective results.
-- [Multiscale controller](README_multiscale_controller.md): integrated scheduling policy, resume semantics and replay limitations.
-- [Replay summary](replay_summary_corrected.txt), [integrated replay data](../replay_integrated.json): archived research diagnostics.
 - [Test inventory](test_inventory.md): development and regression-test organization.
 
 For questions or bug reports, include the agent and engine commit hashes, exact command, effective card, relevant validation errors and a minimal reproducible example. Do not publish confidential structures or credentials. Keep this guide updated when changing supported regimes, command-line options, file schemas, defaults or validation policy.

@@ -1,4 +1,4 @@
-"""Internal quench: remove excess intramolecular kinetic energy after relaxation.
+"""Internal-T relaxation (relax-internal-T): remove excess intramolecular kinetic energy after relaxation.
 
 With a molecular (centre-of-mass) Berendsen thermostat, energy stored in
 intramolecular motion leaves only through intra-to-intermolecular transfer
@@ -39,16 +39,18 @@ from .workflow_history import save_history, update_stage, timestamp
 # Dynemol constants (constants_m.f): boltz [J/K], imol [kg per g/mol].
 BOLTZ = 1.3806488e-23
 IMOL = 0.166053906e-26
-QUENCH_METADATA = Path('sandbox.trunk/internal_quench.json')
+RESET_METADATA = Path('sandbox.trunk/relax_internal_T.json')
 SOURCE_VELOCITIES = Path('sandbox.trunk/velocity_MM.source')
 
 
 @dataclass(frozen=True)
-class QuenchSettings:
+class InternalTSettings:
     temperature_K: float = 300.
     cycle_ps: float = 0.5
     max_cycles: int = 10
-    tolerance_K: float = 10.
+    # 3 K: a residual internal deficit/excess appears as drift in the 20 ps thermalization
+    # pilot (5 K limit); Test 43 stopped at 291.9 K with 10 K and needed an extra segment.
+    tolerance_K: float = 3.
     seed: int = 20261211
 
     def __post_init__(self):
@@ -57,7 +59,7 @@ class QuenchSettings:
                 or isinstance(self.max_cycles, bool) or not isinstance(self.max_cycles, int)
                 or not 1 <= self.max_cycles <= 50
                 or isinstance(self.seed, bool) or not isinstance(self.seed, int) or self.seed < 0):
-            raise ValueError('Invalid internal quench settings')
+            raise ValueError('Invalid internal-T relaxation settings')
 
 
 @dataclass(frozen=True)
@@ -103,9 +105,13 @@ def _pdb_atoms(path):
     return atoms
 
 
-def read_topology(workdir):
-    """Map atoms to molecules from card species blocks, PSF masses and input.pdb."""
+def read_topology(workdir, psf_dir=None):
+    """Map atoms to molecules from card species blocks, PSF masses and input.pdb.
+
+    PSFs are read from `psf_dir` (default: `workdir`).
+    """
     root = Path(workdir)
+    psf_root = Path(psf_dir) if psf_dir is not None else root
     card = _read_card(root/'card.inpt')
     n_species = int(card.get('n_of_species', '1'))
     atoms = _pdb_atoms(root/'input.pdb')
@@ -117,8 +123,8 @@ def read_topology(workdir):
         count = int(card[key+'n_of_molecules'])
         flex = card.get(key+'flex', 'true').strip().casefold()
         if flex not in ('t', 'true', '.true.', 't_'):
-            raise ValueError(f'{residue}: rigid species are not supported by the internal quench')
-        m = read_psf_masses(root/f'{residue}.psf')
+            raise ValueError(f'{residue}: rigid species are not supported by internal-T relaxation')
+        m = read_psf_masses(psf_root/f'{residue}.psf')
         declared = card.get(key+'n_of_atoms')
         if declared is not None and int(declared) != len(m):
             raise ValueError(f'{residue}: card N_of_atoms {declared} != PSF {len(m)}')
@@ -173,6 +179,40 @@ def temperatures(v, top):
                 atomic_K=2*e_total/(3*n*BOLTZ))
 
 
+def warm_start(top, temperature_K, rng):
+    """Initial velocities with both COM and internal motion at temperature_K.
+
+    Atomic Maxwell-Boltzmann draw, split into molecular COM and relative parts; the COM
+    part has the total momentum removed and is scaled to (3M-3) kB T / 2, the relative
+    part (per-molecule momentum removed) to (3N-3M) kB T / 2.
+    """
+    kg = top.masses*IMOL
+    u = rng.standard_normal((len(kg), 3))*np.sqrt(BOLTZ*temperature_K/kg)[:, None]
+    vcm, M = _com_velocities(u, top)
+    vcm -= (M[:, None]*vcm).sum(axis=0)/M.sum()
+    vcm *= math.sqrt(0.5*(3*top.n_molecules-3)*BOLTZ*temperature_K/(0.5*np.sum(M[:, None]*vcm*vcm)))
+    rel = u - _com_velocities(u, top)[0][top.molecule]
+    rel *= math.sqrt(0.5*(3*len(kg)-3*top.n_molecules)*BOLTZ*temperature_K/(0.5*np.sum(kg[:, None]*rel*rel)))
+    return vcm[top.molecule] + rel
+
+
+def write_warm_start(root, output_dir, temperature_K, seed):
+    """Write warm-start velocities for a prepared run (input.pdb, card.inpt, forcefield/)."""
+    root, out = Path(root), Path(output_dir)
+    top = read_topology(root, root/'forcefield')
+    out.mkdir(parents=True, exist_ok=False)
+    v = warm_start(top, temperature_K, np.random.default_rng(seed))
+    path = out/'velocity_MM.inpt'
+    write_velocities(path, v)
+    t = temperatures(v, top)
+    report = dict(version=1, method='warm_start_maxwell_boltzmann', temperature_K=temperature_K,
+                  seed=seed, temperatures_K=t, atoms=len(top.masses), molecules=top.n_molecules,
+                  total_momentum_g_mol_m_s=(top.masses[:, None]*v).sum(axis=0).tolist(),
+                  sha256=_sha256(path), created_at=timestamp())
+    (out/'warm_start.json').write_text(json.dumps(report, indent=2, allow_nan=False)+'\n')
+    return path, report
+
+
 def reassign(v, top, temperature_K, rng):
     """Keep molecular COM velocities; redraw relative motion at temperature_K exactly.
 
@@ -193,13 +233,13 @@ def _sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def apply_quench(workdir, top, settings, cycle):
+def apply_internal_reset(workdir, top, settings, cycle):
     """Rewrite a prepared cycle's velocity_MM.inpt; record provenance in sandbox.trunk."""
     root = Path(workdir)
     sandbox = root/'sandbox.trunk'
     if not (root/COORDS_INPUT).is_file():
-        raise ValueError('Internal quench requires a binary coordinate continuation (sandbox.trunk/coords.inpt)')
-    for name in (QUENCH_METADATA, SOURCE_VELOCITIES):
+        raise ValueError('Internal-T relaxation requires a binary coordinate continuation (sandbox.trunk/coords.inpt)')
+    for name in (RESET_METADATA, SOURCE_VELOCITIES):
         if (root/name).exists():
             raise FileExistsError(root/name)
     path = root/'velocity_MM.inpt'
@@ -223,7 +263,7 @@ def apply_quench(workdir, top, settings, cycle):
                   total_momentum_change_g_mol_m_s=(p_after-p_before).tolist(),
                   source_velocities=str(SOURCE_VELOCITIES), source_sha256=_sha256(root/SOURCE_VELOCITIES),
                   reassigned_sha256=_sha256(path), created_at=timestamp())
-    (root/QUENCH_METADATA).write_text(json.dumps(report, indent=2, allow_nan=False)+'\n')
+    (root/RESET_METADATA).write_text(json.dumps(report, indent=2, allow_nan=False)+'\n')
     return report
 
 
@@ -249,7 +289,7 @@ def _check_source(source, forcefield_names):
         raise ValueError('Source must be an agent run with a binary endpoint (sandbox.trunk/coords.out)')
     meta = read_thermal_metadata(source)
     if meta is None or meta.thermostat_type != 'molecular':
-        raise ValueError('Internal quench applies to molecular-thermostat runs; '
+        raise ValueError('Internal-T relaxation applies to molecular-thermostat runs; '
                          'an atomic thermostat already acts on internal motion')
     top = read_topology(source)
     n = len(top.masses)
@@ -270,8 +310,8 @@ def _tail_internal(analysis):
     return float(value)
 
 
-def run_quench(source, output, forcefield_names, *, launcher='~/bin/run-SN.sh',
-               settings=QuenchSettings(), dry_run=False):
+def run_relax_internal_T(source, output, forcefield_names, *, launcher='~/bin/run-SN.sh',
+               settings=InternalTSettings(), dry_run=False):
     """Run reassignment cycles from `source` into `output`; stop within tolerance.
 
     Returns a dict with status 'converged', 'max_cycles' or 'not_required' and the
@@ -280,7 +320,7 @@ def run_quench(source, output, forcefield_names, *, launcher='~/bin/run-SN.sh',
     source = Path(source).expanduser().resolve(strict=True)
     output = Path(output).expanduser().resolve()
     if output.exists() or source in output.parents:
-        raise ValueError('Choose a new quench directory outside the source run')
+        raise ValueError('Choose a new relax-internal-T directory outside the source run')
     names = tuple(forcefield_names)
     top = _check_source(source, names)
     steps, dt = _cycle_steps(source, settings.cycle_ps)
@@ -291,15 +331,15 @@ def run_quench(source, output, forcefield_names, *, launcher='~/bin/run-SN.sh',
                   forcefield_names=list(names), source_endpoint_K=endpoint,
                   atoms=len(top.masses), molecules=top.n_molecules)
     if dry_run:
-        with TemporaryDirectory(prefix='dynemol-quench-preflight-') as tmp:
+        with TemporaryDirectory(prefix='dynemol-relax-internal-T-preflight-') as tmp:
             path = Path(tmp)/'cycle_01'
             prep = prepare_continuation(source, path, [source/f for f in names],
                                         duration_ps=settings.cycle_ps, steps=steps,
                                         system_kind='periodic')
             if not prep.ok:
                 raise RuntimeError('; '.join(prep.errors))
-            report = apply_quench(path, top, settings, 1)
-        print(f'Quench preparation: PASS (no MD). Cycle 1 would set T_internal '
+            report = apply_internal_reset(path, top, settings, 1)
+        print(f'Internal-T relaxation preparation: PASS (no MD). Cycle 1 would set T_internal '
               f'{report["temperatures_before_K"]["internal_K"]:.1f} -> '
               f'{report["temperatures_after_K"]["internal_K"]:.1f} K; '
               f'{settings.cycle_ps:g} ps per cycle ({steps:,} steps), up to {settings.max_cycles} cycles.', flush=True)
@@ -327,7 +367,7 @@ def run_quench(source, output, forcefield_names, *, launcher='~/bin/run-SN.sh',
             record['preparation_warnings'] = list(prep.warnings)
             if not prep.ok:
                 raise RuntimeError('; '.join(prep.errors))
-            record['quench'] = apply_quench(path, top, settings, cycle)
+            record['internal_reset'] = apply_internal_reset(path, top, settings, cycle)
             record['effective_card'] = (path/'card.inpt').read_text()
             update_stage(output, history, record, status='running')
             run(path, launcher=launcher)
@@ -344,7 +384,7 @@ def run_quench(source, output, forcefield_names, *, launcher='~/bin/run-SN.sh',
             t_int = _tail_internal(analysis)
             update_stage(output, history, record, status='completed', analysis=analysis,
                          internal_temperature_tail_K=t_int, completed_at=timestamp())
-            print(f'{name}: T_internal {record["quench"]["temperatures_before_K"]["internal_K"]:.1f} K '
+            print(f'{name}: T_internal {record["internal_reset"]["temperatures_before_K"]["internal_K"]:.1f} K '
                   f'-> reassigned {settings.temperature_K:g} K -> tail mean {t_int:.1f} K', flush=True)
             previous = path
             if abs(t_int-settings.temperature_K) <= settings.tolerance_K:
@@ -355,10 +395,10 @@ def run_quench(source, output, forcefield_names, *, launcher='~/bin/run-SN.sh',
                          status='interrupted' if isinstance(exc, KeyboardInterrupt) else 'failed',
                          failed_phase=record['status'], error=str(exc), ended_at=timestamp())
             raise
-    final = dict(config, status=status, cycles=len(history), quench_time_ps=elapsed,
+    final = dict(config, status=status, cycles=len(history), relax_internal_T_ps=elapsed,
                  last_directory=str(previous), completed_at=timestamp())
     (output/'final.json').write_text(json.dumps(final, indent=2, allow_nan=False)+'\n')
-    print(f'Internal quench: {status} after {len(history)} cycle(s), {elapsed:g} ps. '
+    print(f'Internal-T relaxation: {status} after {len(history)} cycle(s), {elapsed:g} ps. '
           f'Continue from {previous}', flush=True)
     return final
 
@@ -372,12 +412,12 @@ def main():
     p.add_argument('--temperature', type=float, default=300.)
     p.add_argument('--cycle-ps', type=float, default=.5)
     p.add_argument('--max-cycles', type=int, default=10)
-    p.add_argument('--tolerance', type=float, default=10.)
+    p.add_argument('--tolerance', type=float, default=3.)
     p.add_argument('--seed', type=int, default=20261211)
     p.add_argument('--dry-run', action='store_true')
     a = p.parse_args()
-    run_quench(a.source, a.output, a.forcefield, launcher=a.launcher, dry_run=a.dry_run,
-               settings=QuenchSettings(a.temperature, a.cycle_ps, a.max_cycles, a.tolerance, a.seed))
+    run_relax_internal_T(a.source, a.output, a.forcefield, launcher=a.launcher, dry_run=a.dry_run,
+               settings=InternalTSettings(a.temperature, a.cycle_ps, a.max_cycles, a.tolerance, a.seed))
 
 
 if __name__ == '__main__':

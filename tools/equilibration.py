@@ -165,7 +165,8 @@ class RollingAssessment:
 
     Caller must validate each segment and ensure identical physical settings,
     force field, composition, and sampling interval. Observations are the five
-    columns returned by kalman_analysis.load_observations, not Kalman estimates.
+    columns (T_com, T_int, density, pressure, potential energy per molecule)
+    built by tools.thermalization.observations.
     """
     def __init__(self, window_ps=20., *, criteria=Criteria(),
                  target_temperature=300., target_pressure=1.):

@@ -1,4 +1,4 @@
-"""Internal quench: velocity reassignment physics and orchestration; no Dynemol run."""
+"""Internal-T relaxation: velocity reassignment physics and orchestration; no Dynemol run."""
 import json
 import shutil
 from pathlib import Path
@@ -9,10 +9,10 @@ from unittest.mock import patch
 
 import numpy as np
 
-from tools import internal_quench as q
+from tools import relax_internal_T as q
 from tools import liquid_workflow as lw
 
-FIXTURE = Path(__file__).parent/'fixtures/clb_quench'
+FIXTURE = Path(__file__).parent/'fixtures/clb_relax_internal_T'
 
 
 def make_source(root, velocities=None):
@@ -88,25 +88,25 @@ class PhysicsTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 q.read_topology(d)
 
-    def test_apply_quench_metadata_in_sandbox(self):
+    def test_apply_internal_reset_metadata_in_sandbox(self):
         with TemporaryDirectory() as tmp:
             d = Path(tmp)
             for name in ('input.pdb', 'card.inpt'):
                 shutil.copy(FIXTURE/name, d/name)
             shutil.copy(FIXTURE/'velocity_MM.out', d/'velocity_MM.inpt')
-            settings = q.QuenchSettings()
+            settings = q.InternalTSettings()
             with self.assertRaises(ValueError):      # no binary coordinate continuation
-                q.apply_quench(d, self.top, settings, 1)
+                q.apply_internal_reset(d, self.top, settings, 1)
             (d/'sandbox.trunk').mkdir(); (d/'sandbox.trunk/coords.inpt').write_bytes(b'x')
-            report = q.apply_quench(d, self.top, settings, 1)
-            meta = json.loads((d/q.QUENCH_METADATA).read_text())
+            report = q.apply_internal_reset(d, self.top, settings, 1)
+            meta = json.loads((d/q.RESET_METADATA).read_text())
             self.assertEqual(meta['cycle'], 1)
             self.assertAlmostEqual(meta['temperatures_after_K']['internal_K'], 300., places=6)
             self.assertAlmostEqual(report['temperatures_before_K']['internal_K'], 711.7, delta=0.2)
             self.assertEqual((d/q.SOURCE_VELOCITIES).read_bytes(), (FIXTURE/'velocity_MM.out').read_bytes())
             self.assertLess(max(map(abs, meta['total_momentum_change_g_mol_m_s'])), 1e-6)
             with self.assertRaises(FileExistsError):  # never overwrite provenance
-                q.apply_quench(d, self.top, settings, 1)
+                q.apply_internal_reset(d, self.top, settings, 1)
 
 
 class OrchestrationTests(unittest.TestCase):
@@ -114,7 +114,7 @@ class OrchestrationTests(unittest.TestCase):
         self.tmp = TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.source = make_source(self.root)
-        self.out = self.root/'quench'
+        self.out = self.root/'relax_internal_T'
         self.ok = SimpleNamespace(ok=True, warnings=[], errors=[])
         self.runs = []
 
@@ -134,32 +134,32 @@ class OrchestrationTests(unittest.TestCase):
         self.runs.append(path)
         shutil.copy(path/'velocity_MM.inpt', path/'velocity_MM.out')
 
-    def run_quench(self, tails, **kw):
+    def run_relax_internal_T(self, tails, **kw):
         analyses = iter({'series': {'nuclear': {'statistics': {'temperature_internal_K': {'mean': t}}}}}
                         for t in tails)
         with patch.object(q, 'check_run', return_value=self.ok), \
              patch.object(q, 'prepare_continuation', side_effect=self.prepare), \
              patch.object(q, 'run', side_effect=self.fake_run), \
              patch.object(q, 'summarize_stage', side_effect=lambda *a, **k: next(analyses)):
-            return q.run_quench(self.source, self.out, ['input.prm', 'CLB.psf'], **kw)
+            return q.run_relax_internal_T(self.source, self.out, ['input.prm', 'CLB.psf'], **kw)
 
     def test_converges_and_chains_cycles(self):
-        final = self.run_quench([505., 402., 351., 306.])
+        final = self.run_relax_internal_T([505., 402., 351., 302.])
         self.assertEqual(final['status'], 'converged')
         self.assertEqual(final['cycles'], 4)
-        self.assertEqual(final['quench_time_ps'], 2.)
+        self.assertEqual(final['relax_internal_T_ps'], 2.)
         self.assertEqual(Path(final['last_directory']), self.out/'cycle_04')
         hist = json.loads((self.out/'workflow_history.json').read_text())
         self.assertEqual([r['status'] for r in hist], ['completed']*4)
         self.assertEqual(hist[1]['previous_directory'], str(self.out/'cycle_01'))
         self.assertEqual([r['start_time_ps'] for r in hist], [0., .5, 1., 1.5])
         for i in range(1, 5):
-            meta = json.loads((self.out/f'cycle_{i:02d}'/q.QUENCH_METADATA).read_text())
+            meta = json.loads((self.out/f'cycle_{i:02d}'/q.RESET_METADATA).read_text())
             self.assertEqual(meta['rng'], [20261211, i])
         self.assertEqual(json.loads((self.out/'final.json').read_text())['status'], 'converged')
 
     def test_cycle_limit(self):
-        final = self.run_quench([500., 450.], settings=q.QuenchSettings(max_cycles=2))
+        final = self.run_relax_internal_T([500., 450.], settings=q.InternalTSettings(max_cycles=2))
         self.assertEqual(final['status'], 'max_cycles')
         self.assertEqual(final['cycles'], 2)
 
@@ -168,7 +168,7 @@ class OrchestrationTests(unittest.TestCase):
         v = q.reassign(q.read_velocities(FIXTURE/'velocity_MM.out', 1200), top, 300.,
                        np.random.default_rng(3))
         shutil.rmtree(self.source); self.source = make_source(self.root, v)
-        final = self.run_quench([])
+        final = self.run_relax_internal_T([])
         self.assertEqual(final['status'], 'not_required')
         self.assertEqual(Path(final['last_directory']), self.source)
         self.assertEqual(self.runs, [])
@@ -179,7 +179,7 @@ class OrchestrationTests(unittest.TestCase):
              patch.object(q, 'prepare_continuation', side_effect=self.prepare), \
              patch.object(q, 'run', side_effect=self.fake_run):
             with self.assertRaises(RuntimeError):
-                q.run_quench(self.source, self.out, ['input.prm', 'CLB.psf'])
+                q.run_relax_internal_T(self.source, self.out, ['input.prm', 'CLB.psf'])
         hist = json.loads((self.out/'workflow_history.json').read_text())
         self.assertEqual(hist[0]['status'], 'failed')
         self.assertFalse((self.out/'final.json').exists())
@@ -188,7 +188,7 @@ class OrchestrationTests(unittest.TestCase):
         with patch.object(q, 'check_run', return_value=self.ok), \
              patch.object(q, 'prepare_continuation', side_effect=self.prepare), \
              patch.object(q, 'run') as md:
-            report = q.run_quench(self.source, self.out, ['input.prm', 'CLB.psf'], dry_run=True)
+            report = q.run_relax_internal_T(self.source, self.out, ['input.prm', 'CLB.psf'], dry_run=True)
         md.assert_not_called()
         self.assertFalse(self.out.exists())
         self.assertAlmostEqual(report['preview']['temperatures_after_K']['internal_K'], 300., places=6)
@@ -199,13 +199,13 @@ class OrchestrationTests(unittest.TestCase):
             'temperature_dof = 300', 'temperature_dof = 3600'))
         with patch.object(q, 'check_run', return_value=self.ok):
             with self.assertRaises(ValueError):
-                q.run_quench(self.source, self.out, ['input.prm', 'CLB.psf'])
+                q.run_relax_internal_T(self.source, self.out, ['input.prm', 'CLB.psf'])
 
     def test_rejects_incompatible_cycle_length(self):
         with patch.object(q, 'check_run', return_value=self.ok):
             with self.assertRaises(ValueError):   # 0.25 ps = 2,500 steps, not a multiple of frame step 1,000
-                q.run_quench(self.source, self.out, ['input.prm', 'CLB.psf'],
-                             settings=q.QuenchSettings(cycle_ps=.25))
+                q.run_relax_internal_T(self.source, self.out, ['input.prm', 'CLB.psf'],
+                             settings=q.InternalTSettings(cycle_ps=.25))
 
 
 class LiquidWorkflowTests(unittest.TestCase):
@@ -216,21 +216,98 @@ class LiquidWorkflowTests(unittest.TestCase):
         (self.root/'relaxation/workflow_history.json').write_text(json.dumps(
             [dict(status='completed', simulation_validated=True)]*4))
 
-    def test_without_quench_uses_relaxation(self):
+    def test_without_relax_internal_T_uses_relaxation(self):
         self.assertEqual(lw.thermalization_source(self.root), self.root/'relaxation/stage_04_stabilize')
 
-    def test_uses_quench_endpoint(self):
-        (self.root/'quench').mkdir()
+    def test_uses_relax_internal_T_endpoint(self):
+        (self.root/'relax_internal_T').mkdir()
         for status in ('converged', 'max_cycles', 'not_required'):
-            (self.root/'quench/final.json').write_text(json.dumps(
-                dict(status=status, last_directory=str(self.root/'quench/cycle_03'))))
-            self.assertEqual(lw.thermalization_source(self.root), self.root/'quench/cycle_03')
+            (self.root/'relax_internal_T/final.json').write_text(json.dumps(
+                dict(status=status, last_directory=str(self.root/'relax_internal_T/cycle_03'))))
+            self.assertEqual(lw.thermalization_source(self.root), self.root/'relax_internal_T/cycle_03')
 
-    def test_incomplete_quench_blocks_thermalization(self):
-        (self.root/'quench').mkdir()
+    def test_incomplete_relax_internal_T_blocks_thermalization(self):
+        (self.root/'relax_internal_T').mkdir()
         with self.assertRaises(ValueError):
             lw.thermalization_source(self.root)
 
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class WarmStartTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        (self.root/'forcefield').mkdir()
+        for name in ('input.pdb', 'card.inpt'):
+            shutil.copy(FIXTURE/name, self.root/name)
+        shutil.copy(FIXTURE/'CLB.psf', self.root/'forcefield/CLB.psf')
+
+    def test_both_temperatures_exact_and_no_drift(self):
+        top = q.read_topology(self.root, self.root/'forcefield')
+        v = q.warm_start(top, 300., np.random.default_rng(1))
+        kg = top.masses*q.IMOL
+        vcm, M = q._com_velocities(v, top)
+        e_com = 0.5*np.sum(M[:, None]*vcm*vcm)
+        self.assertAlmostEqual(2*e_com/((3*100-3)*q.BOLTZ), 300., places=8)
+        self.assertAlmostEqual(q.temperatures(v, top)['internal_K'], 300., places=8)
+        np.testing.assert_allclose((kg[:, None]*v).sum(axis=0), 0., atol=1e-30)
+
+    def test_write_warm_start_files_and_determinism(self):
+        path, report = q.write_warm_start(self.root, self.root/'ws', 300., 7)
+        self.assertEqual(path, self.root/'ws/velocity_MM.inpt')
+        self.assertEqual(json.loads((self.root/'ws/warm_start.json').read_text())['seed'], 7)
+        self.assertAlmostEqual(report['temperatures_K']['internal_K'], 300., places=6)
+        _, again = q.write_warm_start(self.root, self.root/'ws2', 300., 7)
+        self.assertEqual(report['sha256'], again['sha256'])
+        with self.assertRaises(FileExistsError):
+            q.write_warm_start(self.root, self.root/'ws', 300., 7)
+
+
+class RelaxWarmStartWiring(unittest.TestCase):
+    def setUp(self):
+        self.tmp = TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        (self.root/'forcefield').mkdir()
+        for name in ('input.pdb', 'card.inpt'):
+            shutil.copy(FIXTURE/name, self.root/name)
+        shutil.copy(FIXTURE/'CLB.psf', self.root/'forcefield/CLB.psf')
+        self.manifest = dict(residue='CLB', temperature_K=300.)
+
+    def call(self, **kw):
+        from tools import workflow
+        with patch.object(lw, 'load_preparation', return_value=self.manifest), \
+             patch.object(workflow, 'run_workflow') as rw:
+            lw.relax(self.root, 'launcher', **kw)
+        return rw.call_args.kwargs
+
+    def test_default_passes_warm_start_velocities(self):
+        kw = self.call()
+        self.assertEqual(kw['initial_velocities'], self.root/'warm_start/velocity_MM.inpt')
+        kw = self.call()                                 # rerun reuses the recorded file
+        self.assertEqual(kw['initial_velocities'], self.root/'warm_start/velocity_MM.inpt')
+
+    def test_tampered_warm_start_rejected(self):
+        self.call()
+        (self.root/'warm_start/velocity_MM.inpt').write_text('0 0 0\n')
+        with self.assertRaises(ValueError):
+            self.call()
+
+    def test_disabled(self):
+        self.assertIsNone(self.call(warm_start=False)['initial_velocities'])
+        self.assertFalse((self.root/'warm_start').exists())
+
+    def test_run_workflow_sets_read_velocities(self):
+        from tools import workflow
+        from tools.workflow import Stage
+        seen = {}
+        def fake_prepare(**kw):
+            seen.update(kw); raise RuntimeError('stop after preparation')
+        with patch.object(workflow, 'prepare_run', side_effect=fake_prepare):
+            with self.assertRaises(RuntimeError):
+                workflow.run_workflow(self.root/'relaxation', self.root/'input.pdb', [], self.root/'card.inpt',
+                                      [Stage('s1', .01, 1000, {})], initial_velocities=self.root/'v.inpt')
+        self.assertEqual(seen['velocities'], self.root/'v.inpt')
+        self.assertTrue(seen['updates']['read_velocities'])
