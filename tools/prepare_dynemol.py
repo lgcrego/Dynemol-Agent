@@ -2,8 +2,9 @@
 
 Inputs
     forcefield directory   input.prm and one RES.psf per species (Dynemol GAFF/NAMD format)
-    components             (RES, single-molecule PDB, count); the PDB atom types (columns
-                           13-16) must equal the PSF atom types, in order
+    components             (RES, single-molecule PDB or None, count); the PDB atom types
+                           (columns 13-16) must equal the PSF atom types, in order. Without
+                           a PDB the molecule is built from its PSF (tools.psf_geometry).
     center                 optional residue (count 1) fixed at the box centre, e.g. a solute
 
 No parameter is generated or changed. The agent checks that the inputs agree with each
@@ -15,6 +16,7 @@ import json
 import math
 from pathlib import Path
 import shutil
+from tempfile import TemporaryDirectory
 
 from .errors import AgentError
 
@@ -302,7 +304,8 @@ def prepare_dynemol(components, forcefield_dir, output, *, density, center=None,
         raise AgentError('The output directory already exists; preparation never overwrites a run.',
                          stage='input', where=root, fix=f'remove it (rm -rf {root}) or choose another --output.')
     if not components:
-        raise AgentError('No components given.', stage='input', fix='give --component RES PDB COUNT.')
+        raise AgentError('No components given.', stage='input',
+                         fix='give --component RES [PDB] COUNT.')
     residues = [r for r, _, _ in components]
     if len(set(residues)) != len(residues):
         raise AgentError('A residue is listed twice.', stage='input')
@@ -324,7 +327,7 @@ def prepare_dynemol(components, forcefield_dir, output, *, density, center=None,
                              fix='three uppercase letters or digits.')
         if not 1 <= n <= 9999:
             raise AgentError(f'{r}: count must be between 1 and 9999 (got {n}).', stage='input')
-        if not Path(pdb).is_file():
+        if pdb is not None and not Path(pdb).is_file():
             raise AgentError(f'{r}: structure file not found.', stage='input', where=pdb)
     if center is not None and dict((r, n) for r, _, n in components).get(center) != 1:
         raise AgentError(f'--center {center} must name a component with count 1.', stage='input')
@@ -340,9 +343,16 @@ def prepare_dynemol(components, forcefield_dir, output, *, density, center=None,
     check_electrostatics(cutoff, damping)
 
     prm = read_prm(ff/'input.prm')
-    species, total_mass, total_charge, charges = [], 0., 0., {}
+    species, total_mass, total_charge, charges, built = [], 0., 0., {}, {}
+    scratch = TemporaryDirectory(prefix='dynemol-agent-')
     for r, pdb, n in components:
         psf = read_psf(ff/f'{r}.psf')
+        if pdb is None:
+            from .psf_geometry import build_geometry
+            pdb = Path(scratch.name)/f'{r}.pdb'
+            built[r] = build_geometry(r, psf, pdb, seed=seed)
+            print(f'    {r:<4s} geometry built from {r}.psf: {built[r]["formula"]}, '
+                  f'{built[r]["smiles"]}, {built[r]["optimizer"]}', flush=True)
         template, mass, charge = check_species(r, Path(pdb), psf, prm, ff, dwff=(r == DWFF_RESIDUE))
         species.append((r, n, template, mass))
         total_mass += n*mass
@@ -385,7 +395,9 @@ def prepare_dynemol(components, forcefield_dir, output, *, density, center=None,
     manifest = dict(
         mode='dynemol_forcefield', forcefield_source=str(ff),
         species=[dict(residue=r, count=n, atoms_per_molecule=len(tpl), mass_g_mol=m,
-                      net_charge=charges[r], source=str(Path(pdb).resolve()))
+                      net_charge=charges[r],
+                      **({'source': built[r]['source'], 'geometry': built[r]} if r in built
+                         else {'source': str(Path(pdb).resolve())}))
                  for (r, n, tpl, m), (_, pdb, _) in zip(species, components)],
         center=center, forcefield_files=ff_files, total_mass_g_mol=total_mass, net_charge=total_charge,
         reference_density_g_cm3=density, box_A=box,

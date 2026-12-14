@@ -258,17 +258,17 @@ Periodic Amber impropers are exported separately from proper dihedrals (`!NIMPHI
 
 ### 5.6 Mode 2: user structures with a Dynemol-ready force field
 
-For mixtures, solutions, ions and published models, supply the force field in Dynemol format, one `input.prm` and one `RES.psf` per species in one directory, and one single-molecule PDB per species. Nothing is parameterized or changed: AmberTools and RDKit are not used.
+For mixtures, solutions, ions and published models, supply the force field in Dynemol format, one `input.prm` and one `RES.psf` per species in one directory, and optionally one single-molecule PDB per species. Nothing is parameterized or changed: AmberTools is not used, and RDKit only builds coordinates for a species given without a PDB (§5.6a).
 
 ```bash
 dynemol-agent run-all --dynemol-ff FFDIR \
     --component RES1 RES1.pdb N1 \
-    --component RES2 RES2.pdb N2 \
+    --component RES2 N2 \
     [--center RES1] --density RHO [--cutoff RC --damping-wolf ALPHA] --output RUN \
     --launcher "$LAUNCHER" 2>&1 | tee RUN.run-all.log
 ```
 
-`prepare` takes the same options. `--component RES PDB COUNT` is repeated once per species, in the order the species appear in `input.pdb` and in the card. `--center RES` fixes a component with count 1 at the box centre (Packmol `center`/`fixed`), for example a solute. `--density` is the density of the whole system and sets the cubic box. `--molecule`, `--residue`, `--frcmod` and `--formula` belong to Mode 1 and are rejected with `--dynemol-ff`.
+`prepare` takes the same options. `--component RES [PDB] COUNT` is repeated once per species, in the order the species appear in `input.pdb` and in the card. `--center RES` fixes a component with count 1 at the box centre (Packmol `center`/`fixed`), for example a solute. `--density` is the density of the whole system and sets the cubic box. `--molecule`, `--residue`, `--frcmod` and `--formula` belong to Mode 1 and are rejected with `--dynemol-ff`.
 
 **Structure requirements.** Each PDB holds one molecule in fixed PDB columns, with the atoms in the order of its PSF. Every atom record carries its atom type in columns 13–16 (the PSF type) and its chemical symbol in columns 77–78. Coordinates are read from columns 31–54. Extra fields after column 78 are ignored.
 
@@ -281,6 +281,18 @@ Before packing, the agent checks, and stops with a message naming the file, the 
 Nothing is created until these checks pass. If Packmol then fails, its own error lines are shown and its log is kept in `RUN/packing/`; remove the run directory before retrying.
 
 The run directory has the Mode 1 layout (`forcefield/` holds the copied `input.prm` and PSFs; `templates/` the normalized single-molecule PDBs given to Packmol), and `preparation.json` lists the species (`species`, `forcefield_files`, `center`). Relaxation, `relax-internal-T`, thermalization and the production input run unchanged. With mixtures, the thermostat and barostat mode follows Dynemol's rule `nint(max N_of_atoms / N_of_molecules)`; for a solute in many solvent molecules this is the molecular mode.
+
+### 5.6a Species without a structure file
+
+`--component RES COUNT` (no PDB) builds the molecule from `RES.psf`:
+
+- **elements** from the PSF masses (nearest standard atomic weight, within 0.1 g/mol);
+- **connectivity** from the PSF bonds, and **bond orders** perceived from connectivity and the net charge (the PSF charges rounded to an integer) with RDKit, so a nitrile comes out as C≡N without SMILES;
+- **coordinates** from ETKDG embedding, then MMFF94 (or UFF when MMFF has no parameters).
+
+The PDB keeps the PSF atom order and types and goes through the same checks as a supplied one; it is saved as `templates/RES.pdb`, and `preparation.json` records the source, formula, SMILES, bond orders and optimizer for the species. Only the starting shape comes from RDKit: the force field is unchanged, and the relaxation stages bring the molecule to the model's geometry. The console shows one line per built species, for example `ACN  geometry built from ACN.psf: C2H3N, CC#N, MMFF94`.
+
+The agent stops and asks for a PDB when the PSF has no bonds (e.g. dissociative water), when the bonds form more than one fragment, when a mass is not an element (united atoms, modified hydrogen masses), or when bond orders cannot be assigned or disagree with the net charge.
 
 ### 5.7 Dissociative water (Dynemol DWFF)
 

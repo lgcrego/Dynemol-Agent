@@ -1,7 +1,7 @@
 # Test inventory
 
 All paths are under `tests/`. Unit tests are discovered automatically
-(`python3 -m unittest discover -s tests -p 'test*.py'`, 124 tests); the scripts in the
+(`python3 -m unittest discover -s tests -p 'test*.py'`, 132 tests); the scripts in the
 other groups are run explicitly. Dataset-dependent scripts need archived simulation data,
 and scientific validation needs the local Dynemol environment. Tests removed in the
 December 2026 cleanup (Kalman filter, adaptive and multiscale controllers, interventions,
@@ -18,6 +18,7 @@ replay) are available at the git tag `pre-cleanup`.
 | `test_improper_export.py` | Amber improper export to Dynemol format (real ParmEd test skipped without ParmEd) |
 | `test_liquid_workflow.py` | liquid preparation |
 | `test_prepare_dynemol.py` | Mode 2: PSF/PRM readers, type order, parameter coverage, charge, box, centred solute, mixture card, required chemical symbols, symbol/mass agreement, shifted columns, Packmol error text, cutoff and damping options, dissociative water (HOH) checks |
+| `test_psf_geometry.py` | Mode 2 without a PDB: elements from PSF masses, bonds, net charge, refusal of united atoms, bondless PSFs and fragments, `--component RES COUNT` parsing, preparation with a built species; acetonitrile (C≡N) and water built with RDKit (skipped without RDKit) |
 | `test_production_check_rerun.py` | repeated production check: numbering, recorded updates, earlier checks kept, cutoff vs box, figure |
 | `test_production_input.py` | production input: written only after a passed check, final instant, element fields, box, never overwrites |
 | `test_relax_internal_T.py` | internal-temperature reset, warm start, wiring into `relax` |

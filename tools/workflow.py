@@ -120,7 +120,7 @@ def run_workflow(workdir, structure, forcefield_files, card_template, protocol,
             print_thermal_summary(analysis)
             update_stage(workdir, history, record, status='completed',
                          analysis=analysis, completed_at=timestamp())
-            print(f'Cumulative time: {cumulative_time} ps')
+            print(f'Cumulative time: {cumulative_time:.6g} ps')
             previous = directory
         except (Exception, KeyboardInterrupt) as exc:
             phase = record['status']

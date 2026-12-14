@@ -781,8 +781,9 @@ def main():
                        help=f'damping_Wolf in 1/A (default {DEFAULT_DAMPING_WOLF:g})')
         q.add_argument('--dynemol-ff', type=Path,
                        help='Mode 2: directory with input.prm and one RES.psf per component')
-        q.add_argument('--component', nargs=3, action='append', metavar=('RES', 'PDB', 'COUNT'),
-                       help='Mode 2: species, single-molecule PDB with PSF atom types, count; repeat')
+        q.add_argument('--component', nargs='+', action='append', metavar='RES [PDB] COUNT',
+                       help='Mode 2: species, optional single-molecule PDB with PSF atom types '
+                            '(without it the molecule is built from RES.psf), count; repeat')
         q.add_argument('--center', metavar='RES', help='Mode 2: component (count 1) fixed at the box centre')
         q.add_argument('--dwff-type', choices=['diffuse', 'spc_like', 'qmmm'],
                        help="Mode 2: Dynemol's dissociative water model for the HOH component")
@@ -820,9 +821,12 @@ def _mode2_kwargs(parser, a, tolerance, seed):
     if a.molecule is not None or a.residue is not None or a.frcmod or a.formula:
         parser.error('--molecule/--residue/--frcmod/--formula belong to Mode 1, not --dynemol-ff')
     components = []
-    for res, pdb, count in a.component:
+    for values in a.component:
+        if len(values) not in (2, 3):
+            parser.error(f'--component {" ".join(values)}: give RES COUNT or RES PDB COUNT')
+        res, count = values[0], values[-1]
         try:
-            components.append((res, Path(pdb), int(count)))
+            components.append((res, Path(values[1]) if len(values) == 3 else None, int(count)))
         except ValueError:
             parser.error(f'--component {res}: COUNT must be an integer')
     return dict(components=components, forcefield_dir=a.dynemol_ff, density=a.density,
