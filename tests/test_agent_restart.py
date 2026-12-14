@@ -99,6 +99,20 @@ class AgentRestartTests(unittest.TestCase):
         checkpoint(target/COORDS_OUTPUT)
         self.assertTrue(check_run(target).ok,check_run(target).errors)
 
+    def test_proton_transfer_renumbering(self):
+        """Dissociative water: residue numbers in frames may change; identity ignores them."""
+        moved = [ATOMS[0], ATOMS[1][:22] + f'{2:4d}' + ATOMS[1][26:30] + '   2.500   0.500   0.000' + ATOMS[1][54:]]
+        (self.source/'frames.pdb').write_text('TITLE     t = 0.001000\n'+CELL+'\nMODEL       10\n'+'\n'.join(moved)+'\nMASTER\nEND\n')
+        with self.assertRaisesRegex(ValueError, 'identity/order'):
+            self.prepare(self.source, 'plain')
+        (self.source/'card.inpt').write_text(CARD + 'use_DWFF_type = DIFFUSE\n')
+        target, result = self.prepare(self.source, 'dwff')
+        self.assertTrue(result.ok, result.errors)
+        atoms = [l for l in (target/'input.pdb').read_text().splitlines() if l.startswith('ATOM')]
+        self.assertEqual(atoms[1][22:26], f'{1:4d}')                    # original numbering kept
+        self.assertEqual(atoms[1][30:54], '   2.500   0.500   0.000')   # final coordinates
+        self.assertEqual(atoms[1][76:78].strip(), 'N')
+
     def test_binary_transfer_and_environment(self):
         checkpoint(self.source/COORDS_OUTPUT)
         target, result = self.prepare(self.source,'next')

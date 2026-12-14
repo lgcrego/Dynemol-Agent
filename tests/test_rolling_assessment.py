@@ -47,6 +47,21 @@ class RollingAssessmentTests(unittest.TestCase):
     def test_synthetic_segments(self):
         synthetic()
 
+    def test_atomic_thermostat(self):
+        """Atomic thermostat (e.g. dissociative water): accepted; no internal-temperature test."""
+        meta = dict(thermostat_algorithm='Berendsen', thermostat_type='atomic',
+                    temperature_dof=3600, atomic_dof=3600, active_atoms=1200, active_molecules=400)
+        stage = dict(status='continue_relaxation', checks=dict(numerical=True, thermal_description=True),
+                     thermal=dict(status='available', metadata=meta, total_atoms=1200), warnings=[])
+        t = np.arange(1, 1001)*.02
+        z = np.tile([300., 300., 1., 1., -.56], (len(t), 1))
+        a = RollingAssessment(20.).append(t, z, stage)
+        self.assertEqual(a['status'], 'passes_screening')
+        self.assertNotIn('internal_temperature', a['checks'])
+        bad = dict(stage, thermal=dict(stage['thermal'], metadata=dict(meta, temperature_dof=1200)))
+        with self.assertRaisesRegex(ValueError, 'thermal metadata'):
+            RollingAssessment(20.).append(t, z, bad)
+
 
 if __name__ == '__main__':
     unittest.main()

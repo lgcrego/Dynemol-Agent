@@ -48,8 +48,9 @@ class ThermalizationTests(unittest.TestCase):
 
     def observations(self, path, dt_fs, offset, n_molecules):
         duration = 20. if path.name.endswith('pilot') else 10.
-        n = round(duration/(dt_fs*100/1000))           # one sample per 100 steps
-        t = offset + np.arange(1, n+1)*dt_fs*100/1000
+        log = next((u.get('mm_log_step', 100) for name, *_, u in self.prepared if name == path.name), 100)
+        n = round(duration/(dt_fs*log/1000))           # one sample per log stride
+        t = offset + np.arange(1, n+1)*dt_fs*log/1000
         return t, self.profile.get(path.name, lambda n: series(n, 300.))(n)
 
     def go(self, settings=th.Settings(), **kw):
@@ -64,6 +65,37 @@ class ThermalizationTests(unittest.TestCase):
             return th.run_thermalization(self.source, self.out, ['input.prm', 'CLB.psf'],
                                          settings=settings, **kw)
 
+    def test_resume_reuses_finished_segments(self):
+        """An analysis failure after the pilot MD: rerunning reuses the pilot, runs nothing twice."""
+        real_append = th.RollingAssessment.append
+        calls = dict(n=0)
+
+        def failing_append(obj, *a, **k):
+            calls['n'] += 1
+            if calls['n'] == 1:
+                raise ValueError('simulated analysis failure')
+            return real_append(obj, *a, **k)
+
+        with patch.object(th.RollingAssessment, 'append', failing_append), self.assertRaises(ValueError):
+            self.go()
+        self.assertTrue((self.out/'stage_00_pilot').is_dir())
+        self.assertFalse((self.out/'final_decision.json').exists())
+        self.prepared.clear()
+        r = self.go()
+        self.assertEqual(r['decision']['action'], 'passes_screening')
+        self.assertEqual([p[0] for p in self.prepared], ['production_check'])   # pilot not prepared again
+        hist = json.loads((self.out/'workflow_history.json').read_text())
+        self.assertTrue(any(h.get('reused') for h in hist if h['stage'] == 'stage_00_pilot'))
+
+    def test_resume_refuses_other_settings(self):
+        from tools.errors import AgentError
+        with patch.object(th.RollingAssessment, 'append', side_effect=ValueError('x')), \
+                self.assertRaises(ValueError):
+            self.go()
+        from dataclasses import replace
+        with self.assertRaisesRegex(AgentError, 'other settings'):
+            self.go(replace(th.Settings(), maximum_ps=60.))
+
     def test_pilot_passes_then_production_check(self):
         r = self.go()
         self.assertEqual(r['decision']['action'], 'passes_screening')
@@ -74,7 +106,7 @@ class ThermalizationTests(unittest.TestCase):
         (pilot, src, d1, s1, u1), (check, prev, d2, s2, u2) = self.prepared
         self.assertEqual((pilot, src, d1, s1), ('stage_00_pilot', 'cycle_05', 20., 100000))
         self.assertEqual((u1['thermal_relaxation_time'], u1['pressure_relaxation_time']), (.1, .05))
-        self.assertEqual((check, prev, d2, s2), ('production_check', 'stage_00_pilot', 10., 100000))
+        self.assertEqual((check, prev, d2, s2), ('production_check', 'stage_00_pilot', 10., 50000))
         self.assertEqual((u2['thermal_relaxation_time'], u2['pressure_relaxation_time']), (.1, .1))
         hist = json.loads((self.out/'workflow_history.json').read_text())
         self.assertEqual([h['status'] for h in hist], ['completed', 'completed'])
@@ -85,13 +117,13 @@ class ThermalizationTests(unittest.TestCase):
         self.profile['stage_00_pilot'] = lambda n: series(n, 300., start=285.)
         r = self.go()
         self.assertEqual(r['decision']['action'], 'passes_screening')
-        # after one extension the 20 ps window still holds the pilot's rising second half
-        # (drift 6 K > 5 K); the second extension clears it
-        self.assertEqual(r['final_time_ps'], 40.)
+        # pilot mean 292.5 K fails; after one extension the window mean (298.1 K) is within
+        # 5 K; the internal temperature has no drift test
+        self.assertEqual(r['final_time_ps'], 30.)
         self.assertEqual([p[0] for p in self.prepared],
-                         ['stage_00_pilot', 'stage_01_extension', 'stage_02_extension', 'production_check'])
+                         ['stage_00_pilot', 'stage_01_extension', 'production_check'])
         self.assertEqual([p[1] for p in self.prepared[1:]],
-                         ['stage_00_pilot', 'stage_01_extension', 'stage_02_extension'])
+                         ['stage_00_pilot', 'stage_01_extension'])
 
     def test_budget_exhausted_no_check(self):
         cold = lambda n: series(n, 280.)
@@ -131,6 +163,79 @@ class ThermalizationTests(unittest.TestCase):
         self.assertEqual(th.Regime(10., .1, .1, .1).steps(), 100000)
         with self.assertRaises(ValueError):
             th.Regime(10.05, .2, .1, .05).steps()      # 50,250 steps, not a multiple of 1,000
+
+
+    def test_trial_extension_settings_keep_the_sampling_grid(self):
+        from tools.liquid_workflow import thermalization_settings
+        self.profile['stage_00_pilot'] = lambda n: series(n, 300., start=280.)
+        r = self.go(thermalization_settings(True, extension_dt=.1, extension_tau_p=.1, drift_significance=2.))
+        self.assertEqual(r['decision']['action'], 'passes_screening')
+        ext = [p for p in self.prepared if p[0] == 'stage_01_extension'][0]
+        self.assertEqual(ext[2:4], (10., 100000))
+        self.assertEqual((ext[4]['pressure_relaxation_time'], ext[4]['mm_log_step'], ext[4]['mm_frame_step']),
+                         (.1, 200, 2000))
+        self.assertEqual(r['settings']['criteria']['drift_significance'], 2.)
+
+
+class DriftTestTests(unittest.TestCase):
+    def stats(self, drift, sigma, mean=300.):
+        return dict(mean=mean, block_se=.5, drift=drift, drift_sigma=sigma, block_ps=2.)
+
+    def check(self, k, drift, sigma):
+        from tools.equilibration import Criteria, _physical_checks
+        c = Criteria(drift_significance=k)
+        T = self.stats(drift, sigma)
+        data = dict(temperature_K=T, temperature_internal_K=self.stats(0, 1.), pressure_atm=self.stats(0, .01, 1.),
+                    density_g_cm3=self.stats(0, 1e-5, 1.), potential_eV=self.stats(0, .1, -100.))
+        thermal = dict(status='available', metadata=META)
+        return _physical_checks(data, c, 100, 300., 1., thermal)['temperature']     # COM temperature
+
+    def test_rule(self):
+        self.assertFalse(self.check(0., 6.8, 3.8))          # fixed limit only
+        self.assertTrue(self.check(2., 6.8, 3.8))           # within 2 sigma of the noise
+        self.assertFalse(self.check(2., 6.8, 1.0))          # significant drift
+        self.assertFalse(self.check(2., 16., 10.))          # above 3x the limit
+        self.assertTrue(self.check(2., 4.0, .1))            # under the limit always passes
+
+    def test_drift_sigma(self):
+        from tools.equilibration import Criteria, block_statistics
+        rng = np.random.default_rng(3)
+        t = np.arange(1000)*.01
+        s = block_statistics(t, rng.normal(0, 1, 1000), Criteria(tail_fraction=1.))
+        means = np.asarray(s['block_means']); x = np.arange(5.)
+        res = means - np.polyval(np.polyfit(x, means, 1), x)
+        self.assertAlmostEqual(s['drift_sigma'], np.sqrt((res**2).sum()/3)*4/np.sqrt(10), places=12)
+        ramp = block_statistics(t, t*2., Criteria(tail_fraction=1.))     # pure trend: no noise
+        self.assertLess(ramp['drift_sigma'], 1e-9)
+
+
+class InternalTemperatureTests(unittest.TestCase):
+    def details(self, mean, block_se, acf_se=0.):
+        from tools.equilibration import Criteria, criterion_details
+        s = lambda m, se=.1: dict(mean=m, block_se=se, acf_se=0., drift=40., drift_sigma=.1, block_ps=2.)
+        data = dict(temperature_K=s(300.), temperature_internal_K=dict(s(mean, block_se), acf_se=acf_se),
+                    pressure_atm=s(1.), density_g_cm3=s(1.), potential_eV=s(-100.))
+        return criterion_details(data, Criteria(), 100, 300., 1., dict(status='available', metadata=META))
+
+    def test_mean_only_with_statistical_tolerance(self):
+        d = self.details(304., .5)['internal_temperature']
+        self.assertEqual(set(d), {'mean'})                       # no drift or precision test
+        self.assertTrue(d['mean']['ok'])
+        self.assertFalse(self.details(306., .5)['internal_temperature']['mean']['ok'])
+        wide = self.details(306., .5, acf_se=3.5)['internal_temperature']['mean']   # 2 SE = 7 K
+        self.assertAlmostEqual(wide['limit'], 7.)
+        self.assertTrue(wide['ok'])
+        capped = self.details(311., 8.)['internal_temperature']['mean']             # 2 SE = 16 K
+        self.assertEqual(capped['limit'], 10.)
+        self.assertFalse(capped['ok'])
+
+    def test_autocorrelation_se(self):
+        from tools.equilibration import autocorrelation_se
+        rng = np.random.default_rng(5)
+        white = rng.normal(0, 1, 4000)
+        self.assertAlmostEqual(autocorrelation_se(white), 1/np.sqrt(4000), delta=.2/np.sqrt(4000))
+        slow = np.convolve(rng.normal(0, 1, 4100), np.ones(100)/10, 'valid')[:4000]   # correlated
+        self.assertGreater(autocorrelation_se(slow), 3*slow.std()/np.sqrt(4000))
 
 
 if __name__ == '__main__':

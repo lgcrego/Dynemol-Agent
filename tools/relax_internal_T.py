@@ -322,6 +322,19 @@ def run_relax_internal_T(source, output, forcefield_names, *, launcher='~/bin/ru
     if output.exists() or source in output.parents:
         raise ValueError('Choose a new relax-internal-T directory outside the source run')
     names = tuple(forcefield_names)
+    meta = read_thermal_metadata(source)
+    if meta is not None and meta.thermostat_type == 'atomic':
+        # The atomic thermostat acts on every atom, so there is no separate internal
+        # temperature to reset (e.g. Dynemol's dissociative water forces it).
+        final = dict(source=str(source), status='not_required', cycles=0, relax_internal_T_ps=0.,
+                     reason='atomic thermostat: internal motion is thermostatted directly',
+                     last_directory=str(source), completed_at=timestamp())
+        if not dry_run:
+            output.mkdir(parents=True)
+            (output/'final.json').write_text(json.dumps(final, indent=2)+'\n')
+        print('Internal-T relaxation: not required (atomic thermostat acts on internal motion). '
+              f'Continue from {source}', flush=True)
+        return final
     top = _check_source(source, names)
     steps, dt = _cycle_steps(source, settings.cycle_ps)
     endpoint = temperatures(read_velocities(source/'velocity_MM.out', len(top.masses)), top)

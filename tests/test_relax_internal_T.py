@@ -193,13 +193,16 @@ class OrchestrationTests(unittest.TestCase):
         self.assertFalse(self.out.exists())
         self.assertAlmostEqual(report['preview']['temperatures_after_K']['internal_K'], 300., places=6)
 
-    def test_rejects_atomic_thermostat_source(self):
+    def test_atomic_thermostat_source_is_not_required(self):
         meta = self.source/'log.trunk/thermal_metadata.dat'
         meta.write_text(meta.read_text().replace('molecular', 'atomic').replace(
             'temperature_dof = 300', 'temperature_dof = 3600'))
-        with patch.object(q, 'check_run', return_value=self.ok):
-            with self.assertRaises(ValueError):
-                q.run_relax_internal_T(self.source, self.out, ['input.prm', 'CLB.psf'])
+        with patch.object(q, 'check_run', return_value=self.ok), patch.object(q, 'run') as md:
+            final = q.run_relax_internal_T(self.source, self.out, ['input.prm', 'CLB.psf'])
+        md.assert_not_called()
+        self.assertEqual((final['status'], final['cycles'], final['last_directory']),
+                         ('not_required', 0, str(self.source)))
+        self.assertEqual(json.loads((self.out/'final.json').read_text())['status'], 'not_required')
 
     def test_rejects_incompatible_cycle_length(self):
         with patch.object(q, 'check_run', return_value=self.ok):

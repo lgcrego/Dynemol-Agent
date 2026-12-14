@@ -77,7 +77,7 @@ tail-mean internal temperature is within 3 K of the target (at most 10 cycles); 
 provenance is written to `sandbox.trunk/relax_internal_T.json` and
 `sandbox.trunk/velocity_MM.source`. `thermalize` then starts from the last relax-internal-T cycle.
 
-The final command checks preparation for thermalization (20 ps pilot, 10 ps extensions within a 120 ps budget, then a 10 ps check at production coupling: 0.1 fs, 0.1 ps thermal and pressure coupling); remove `--dry-run` to execute it. When the production check passes, `RUN/production_input/` holds the complete input of a production run (card, final coordinates and box, velocities, force field); adjust the run length in its `card.inpt` and run Dynemol there. Use `--help` for each CLI. Successful execution does not establish physical equilibration.
+The final command checks preparation for thermalization (20 ps pilot, 10 ps extensions within a 120 ps budget, then a 10 ps check at production coupling: 0.2 fs, 0.1 ps thermal and pressure coupling); remove `--dry-run` to execute it. For mixtures, solutions and published models (e.g. TIP3P water), `--dynemol-ff DIR --component RES PDB COUNT [--center RES]` uses a Dynemol-ready force field instead of AmberTools (user guide §5.6). When the production check passes, `RUN/production_input/` holds the complete input of a production run (card, final coordinates and box, velocities, force field); adjust the run length in its `card.inpt` and run Dynemol there. Use `--help` for each CLI. Successful execution does not establish physical equilibration.
 
 ## Tests
 

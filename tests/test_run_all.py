@@ -36,7 +36,7 @@ class RunAllTests(unittest.TestCase):
             dict(status='converged', cycles=7, relax_internal_T_ps=3.5,
                  last_directory=str(root/'relax_internal_T/cycle_07'))))
 
-    def thermalize(self, root, launcher, dry_run, production_check=True):
+    def thermalize(self, root, launcher, dry_run, production_check=True, settings=None):
         self.calls.append('thermalize'); (root/'thermalization').mkdir()
         result = dict(final_time_ps=20., decision=dict(action='passes_screening', reason='ok'),
                       settings=dict(check=dict(duration_ps=10.)))

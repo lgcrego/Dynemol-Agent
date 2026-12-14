@@ -24,11 +24,13 @@ def _real(value):
     return x
 
 
-def _identity(line):
+def _identity(line, residue_number=True):
     """Return the atomic identity using Dynemol's PDB conventions.
 
     The chemical element field (columns 77-78) is informational
-    and is deliberately excluded from identity comparisons.
+    and is deliberately excluded from identity comparisons. With
+    residue_number=False (dissociative water) the residue number is
+    excluded too: Dynemol renumbers a proton when it changes oxygen.
     """
 
     fragment = line[21:22].strip() or "X"
@@ -38,8 +40,13 @@ def _identity(line):
         line[11:16].strip(),    # Atom type
         line[17:20].strip(),    # Residue name
         fragment,              # Fragment identifier
-        line[22:29].strip(),    # Residue number
-    )
+    ) + ((line[22:29].strip(),) if residue_number else ())   # Residue number
+
+
+def is_dwff(card):
+    """True when a card (path or parsed dict) uses Dynemol's dissociative water model."""
+    values = card if isinstance(card, dict) else _read_card(card)
+    return values.get("use_dwff_type", "none").strip().casefold() not in ("", "none")
 
 
 def read_final_frame(trajectory):
@@ -154,16 +161,23 @@ def prepare_continuation(previous, workdir, forcefield_files, *,
     if interval == 1 and frame.model != old_steps:
         raise ValueError(f"Final model {frame.model} != expected step {old_steps}")
 
-    original = []
+    dwff = is_dwff(card)
+    original_lines = []
     with (previous / "input.pdb").open() as stream:
         for line in stream:
             record = line[:6].strip()
             if record in ("MASTER", "END"):
                 break
             if record in ("ATOM", "HETATM"):
-                original.append(_identity(line))
-    if not original or original != [_identity(line) for line in frame.atoms]:
+                original_lines.append(line.rstrip("\n"))
+    original = [_identity(line, not dwff) for line in original_lines]
+    if not original or original != [_identity(line, not dwff) for line in frame.atoms]:
         raise ValueError("Final frame atom identity/order differs from input.pdb")
+    # Dissociative water: keep the original residue numbering (one OX and two HX per
+    # molecule, as in the card) and take only the coordinates from the final frame;
+    # Dynemol reassigns protons to their nearest oxygen itself.
+    atoms = ([o[:30] + f[30:54] + o[54:] for o, f in zip(original_lines, frame.atoms)]
+             if dwff else frame.atoms)
 
     velocity = previous / "velocity_MM.out"
     if not velocity.is_file():
@@ -210,7 +224,7 @@ def prepare_continuation(previous, workdir, forcefield_files, *,
         structure.write_text(
             f"REMARK   Continued from {previous.name}, "
             f"model {frame.model}, t={frame.time_ps:.6f} ps\n"
-            + frame.cell + "\n" + "\n".join(frame.atoms) + "\nMASTER\nEND\n"
+            + frame.cell + "\n" + "\n".join(atoms) + "\nMASTER\nEND\n"
         )
         result = prepare_run(workdir, structure, files, card, changes, velocity,
                              system_kind=system_kind, coordinates=coordinates)

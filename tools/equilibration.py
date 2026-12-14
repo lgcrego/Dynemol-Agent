@@ -1,6 +1,8 @@
 """Conservative NPT relaxation screening, including kinetic thermalization."""
 from pathlib import Path
 from dataclasses import dataclass, replace
+import json
+
 import numpy as np
 from .analysis import analyze_files, read_series, THERMO, NUCLEAR, stage_thermal_series
 
@@ -18,6 +20,34 @@ class Criteria:
     internal_temperature_error_K: float = 5.0
     internal_temperature_drift_K: float = 5.0
     atomic_consistency_K: float = 0.1
+    # Noise-aware drift test (0 = off). A drift beyond its limit is accepted when it is
+    # within drift_significance standard errors of the drift estimate (noise) and below
+    # drift_cap_factor times the limit. Default 2 (about 88% confidence with five blocks).
+    drift_significance: float = 2.0
+    drift_cap_factor: float = 3.0
+    # Internal temperature (molecular thermostat mode) is a consistency check: its mean
+    # must lie within max(internal_temperature_error_K, 2 x its standard error), the
+    # widened tolerance capped at this value; it has no drift test.
+    internal_temperature_tolerance_cap_K: float = 10.0
+
+
+def autocorrelation_se(values):
+    """Standard error of the mean from the integrated autocorrelation time.
+
+    The autocorrelation of the mean-subtracted series is summed up to its first
+    negative value; the result is never below the uncorrelated standard error.
+    """
+    y = np.asarray(values, float) - np.mean(values)
+    n = len(y)
+    var = float(y.var())
+    if n < 4 or var == 0.:
+        return 0.
+    f = np.fft.rfft(y, 2*n)
+    acf = np.fft.irfft(f*np.conj(f))[:n] / (var*np.arange(n, 0, -1))
+    negative = np.nonzero(acf[1:] < 0)[0]
+    stop = negative[0] + 1 if len(negative) else n
+    g = max(1., 1. + 2.*float(acf[1:stop].sum()))       # statistical inefficiency
+    return float(np.sqrt(var*g/n))
 
 
 def block_statistics(time, values, criteria):
@@ -35,42 +65,82 @@ def block_statistics(time, values, criteria):
     t, y = t[-n * criteria.blocks:], y[-n * criteria.blocks:]
     x = t.reshape(criteria.blocks, n).mean(axis=1)
     means = y.reshape(criteria.blocks, n).mean(axis=1)
-    slope = np.polyfit(x - x.mean(), means, 1)[0]
+    slope, intercept = np.polyfit(x - x.mean(), means, 1)
+    sxx = float(((x - x.mean())**2).sum())
+    # Standard error of the drift (slope x span) from the scatter of the block means
+    # about the fitted line (residuals, n-2 degrees of freedom), blocks treated as
+    # independent. Residuals exclude the trend itself, so a steady drift is not
+    # mistaken for noise.
+    residuals = means - (slope*(x - x.mean()) + intercept)
+    s_res = float(np.sqrt((residuals**2).sum() / (len(means) - 2)))
+    drift_sigma = float(s_res * (x[-1] - x[0]) / np.sqrt(sxx))
     return dict(mean=float(means.mean()),
                 block_se=float(means.std(ddof=1) / np.sqrt(len(means))),
                 drift=float(slope * (x[-1] - x[0])),
+                drift_sigma=drift_sigma,
+                acf_se=autocorrelation_se(y),
                 block_ps=float(n * (t[1] - t[0])),
                 block_means=means.tolist())
 
 
+def criterion_details(data, c, n_molecules, target_temperature, target_pressure, thermal):
+    """Per-criterion sub-tests in display units: {check: {test: dict(value, limit, ok, ...)}}.
+
+    Tests: 'mean' (|mean - target| <= limit), 'precision' (2 SE <= limit) and 'drift'
+    (|drift| <= limit, or within drift_significance x sigma and below the cap). Density
+    is relative (fraction of the mean), potential energy per molecule.
+    """
+    def drift(value, sigma, limit):
+        within = abs(value) <= limit
+        by_noise = (not within and c.drift_significance > 0 and abs(value) <= c.drift_significance*sigma
+                    and abs(value) <= c.drift_cap_factor*limit)
+        return dict(value=value, sigma=sigma, limit=limit, cap=c.drift_cap_factor*limit,
+                    k=c.drift_significance, ok=within or by_noise, by_noise=by_noise)
+
+    def temperature(stats, error, drift_limit):
+        return dict(mean=dict(value=stats['mean'], target=target_temperature, limit=error,
+                              ok=abs(stats['mean']-target_temperature) <= error),
+                    precision=dict(value=2*stats['block_se'], limit=error, ok=2*stats['block_se'] <= error),
+                    drift=drift(stats['drift'], stats['drift_sigma'], drift_limit))
+
+    T, P, rho, E = (data[k] for k in ('temperature_K', 'pressure_atm', 'density_g_cm3', 'potential_eV'))
+    out = {
+        'temperature': temperature(T, c.temperature_error_K, c.temperature_drift_K),
+        'density': dict(
+            precision=dict(value=2*rho['block_se']/rho['mean'], limit=c.density_relative_drift,
+                           ok=2*rho['block_se']/rho['mean'] <= c.density_relative_drift),
+            drift=drift(rho['drift']/rho['mean'], rho['drift_sigma']/rho['mean'], c.density_relative_drift)),
+        'pressure': dict(
+            mean=dict(value=P['mean'], target=target_pressure, limit=c.pressure_error_atm,
+                      ok=abs(P['mean']-target_pressure) <= c.pressure_error_atm),
+            precision=dict(value=2*P['block_se'], limit=c.pressure_error_atm,
+                           ok=2*P['block_se'] <= c.pressure_error_atm)),
+        'potential_energy': dict(
+            precision=dict(value=2*E['block_se']/n_molecules, limit=c.potential_drift_eV_per_molecule,
+                           ok=2*E['block_se']/n_molecules <= c.potential_drift_eV_per_molecule),
+            drift=drift(E['drift']/n_molecules, E['drift_sigma']/n_molecules,
+                        c.potential_drift_eV_per_molecule)),
+    }
+    if thermal['status'] == 'available' and thermal['metadata']['thermostat_type'] == 'molecular':
+        md = thermal['metadata']
+        if md['atomic_dof'] - md['temperature_dof'] > 0:
+            s = data['temperature_internal_K']
+            se = max(s['block_se'], s.get('acf_se', 0.))
+            tolerance = max(c.internal_temperature_error_K,
+                            min(2*se, c.internal_temperature_tolerance_cap_K))
+            out['internal_temperature'] = dict(mean=dict(
+                value=s['mean'], target=target_temperature, limit=tolerance,
+                base_limit=c.internal_temperature_error_K, two_se=2*se,
+                ok=abs(s['mean']-target_temperature) <= tolerance))
+    return out
+
+
 def _physical_checks(data, c, n_molecules, target_temperature, target_pressure, thermal):
     """Shared screening expressions for stage and rolling assessments."""
-    available = thermal['status'] == 'available'
-    checks = {}
-    T, P, rho, E = (data[k] for k in ('temperature_K', 'pressure_atm',
-                                      'density_g_cm3', 'potential_eV'))
     adequate = all(v['block_ps'] >= c.min_block_ps - 1e-10 for v in data.values())
-
-    def temperature_pass(stats, error, drift):
-        return (abs(stats['mean'] - target_temperature) <= error and
-                abs(stats['drift']) <= drift and 2*stats['block_se'] <= error)
-
-    checks.update({
-        'adequate_duration': adequate,
-        'temperature': temperature_pass(T, c.temperature_error_K, c.temperature_drift_K),
-        'density': abs(rho['drift']) / rho['mean'] <= c.density_relative_drift
-                   and 2*rho['block_se']/rho['mean'] <= c.density_relative_drift,
-        'pressure': abs(P['mean'] - target_pressure) <= c.pressure_error_atm
-                    and 2*P['block_se'] <= c.pressure_error_atm,
-        'potential_energy': abs(E['drift'])/n_molecules <= c.potential_drift_eV_per_molecule
-                            and 2*E['block_se']/n_molecules <= c.potential_drift_eV_per_molecule,
-    })
-    if available and thermal['metadata']['thermostat_type'] == 'molecular':
-        internal_dof = thermal['metadata']['atomic_dof'] - thermal['metadata']['temperature_dof']
-        if internal_dof > 0:
-            checks['internal_temperature'] = temperature_pass(
-                data['temperature_internal_K'], c.internal_temperature_error_K,
-                c.internal_temperature_drift_K)
+    details = criterion_details(data, c, n_molecules, target_temperature, target_pressure, thermal)
+    checks = {'adequate_duration': adequate}
+    checks.update({k: all(t['ok'] for t in v.values()) for k, v in details.items()})
     return checks
 
 
@@ -193,17 +263,22 @@ class RollingAssessment:
                 thermal.get('status') != 'available' or
                 stage_assessment['status'] not in
                 ('insufficient_duration', 'continue_relaxation', 'passes_screening')):
-            raise ValueError('Rolling assessment requires a validated molecular stage')
+            raise ValueError('Rolling assessment requires a validated stage')
         meta = thermal['metadata']
-        if (meta['thermostat_algorithm'].lower() != 'berendsen' or
-                meta['thermostat_type'] != 'molecular' or
+        molecular = (meta['thermostat_type'] == 'molecular' and
+                     meta['temperature_dof'] == 3*meta['active_molecules'] and
+                     meta['atomic_dof'] > meta['temperature_dof'])
+        # Atomic thermostat (e.g. forced by Dynemol's dissociative water): one temperature,
+        # all atomic degrees of freedom thermostatted.
+        atomic = (meta['thermostat_type'] == 'atomic' and
+                  meta['temperature_dof'] == meta['atomic_dof'])
+        if (meta['thermostat_algorithm'].lower() != 'berendsen' or not (molecular or atomic) or
                 meta['active_molecules'] <= 0 or
-                meta['temperature_dof'] != 3*meta['active_molecules'] or
                 meta['atomic_dof'] != 3*meta['active_atoms'] or
-                meta['atomic_dof'] <= meta['temperature_dof'] or
                 thermal.get('total_atoms') != meta['active_atoms'] or
                 (self.metadata is not None and meta != self.metadata)):
-            raise ValueError('Incompatible or unsupported thermal metadata')
+            raise ValueError('Incompatible or unsupported thermal metadata: '
+                             + ', '.join(f'{k} {v}' for k, v in meta.items()))
         t, z = np.asarray(time, float), np.asarray(values, float)
         if (t.ndim != 1 or len(t) < 2 or z.shape != (len(t), 5) or
                 not np.isfinite(t).all() or not np.isfinite(z).all() or
@@ -240,6 +315,9 @@ class RollingAssessment:
         result['checks'].update(_physical_checks(result['statistics'], self.criteria,
             meta['active_molecules'], self.target_temperature, self.target_pressure, thermal))
         result['checks'] = {k: bool(v) for k,v in result['checks'].items()}
+        result['details'] = json.loads(json.dumps(criterion_details(
+            result['statistics'], self.criteria, meta['active_molecules'], self.target_temperature,
+            self.target_pressure, thermal), default=lambda x: x.item()))
         result['status'] = ('insufficient_duration' if not result['checks']['adequate_duration']
                             else 'passes_screening' if all(result['checks'].values())
                             else 'continue_relaxation')

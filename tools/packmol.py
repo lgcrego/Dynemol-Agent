@@ -9,7 +9,8 @@ def generate_structure(
     tolerance=2.0,
     seed=12345,
     executable="packmol",
-    periodic=True
+    periodic=True,
+    centered=()
 ):
     """
     Generate a molecular configuration using Packmol.
@@ -30,6 +31,8 @@ def generate_structure(
         Packmol executable.
     periodic : bool
         Enable periodic boundary conditions.
+    centered : iterable of str or Path
+        Files (each with number 1) fixed with their centre at the box centre.
 
     Returns
     -------
@@ -60,8 +63,25 @@ def generate_structure(
 
     lines.append("")
 
+    centered = {Path(f).resolve(strict=True) for f in centered}
+    for file in centered:
+        if molecules.get(file) != 1:
+            raise ValueError(f"A centred structure must have number 1: {file}")
+
     # Molecular species
     for file, number in molecules.items():
+
+        if file in centered:
+            lines.extend([
+                f"structure {file}",
+                "  number 1",
+                "  resnumbers 3",
+                "  center",
+                f"  fixed {lx/2} {ly/2} {lz/2} 0. 0. 0.",
+                "end structure",
+                ""
+            ])
+            continue
 
         lines.extend([
             f"structure {file}",
@@ -92,16 +112,14 @@ def generate_structure(
             cwd=workdir
         )
 
-    if result.returncode != 0:
+    log = log_file.read_text(errors="replace")
+    if result.returncode != 0 or not output_file.is_file() or "Success!" not in log:
+        # Show Packmol's own words: lines mentioning an error, else the end of its log.
+        lines = [l.rstrip() for l in log.splitlines() if l.strip()]
+        shown = [l for l in lines if "ERROR" in l.upper()] or lines[-15:]
         raise RuntimeError(
-            f"Packmol failed with exit code {result.returncode}.\n"
-            f"See {log_file}"
+            f"Packmol failed (exit code {result.returncode}); its log {log_file} says:\n"
+            + "\n".join("  | " + l for l in shown[:20])
         )
-
-    if not output_file.is_file():
-        raise RuntimeError(f"Packmol failed. Check {log_file}")
-
-    if "Success!" not in log_file.read_text():
-        raise RuntimeError(f"Packing unsuccessful. Check {log_file}")
 
     return output_file

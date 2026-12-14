@@ -158,6 +158,8 @@ def check_run(workdir, *, managed=True):
             error(f'Final frame time {frame.time_ps} != {end} ps')
         if interval == 1 and frame.model != steps:
             error(f'Final model {frame.model} != requested step {steps}')
+        from .continuation import is_dwff
+        keep_number = not is_dwff(root/'card.inpt')
         original = []
         with (root/'input.pdb').open() as stream:
             for line in stream:
@@ -165,8 +167,8 @@ def check_run(workdir, *, managed=True):
                 if record in ('MASTER', 'END'):
                     break
                 if record in ('ATOM', 'HETATM'):
-                    original.append(_identity(line))
-        if not original or original != [_identity(line) for line in frame.atoms]:
+                    original.append(_identity(line, keep_number))
+        if not original or original != [_identity(line, keep_number) for line in frame.atoms]:
             error('Final frame atom identity/order differs from input.pdb')
         for line in frame.atoms:
             for a, b in ((30,38), (38,46), (46,54)):

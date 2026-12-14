@@ -115,7 +115,7 @@ python3 -m tools.liquid_workflow --help
 python3 -m tools.liquid_workflow run-all --help
 ```
 
-The v0.1.0 original and fresh-clone environments both reported 114 passing tests without skips; after the December 2026 cleanup the suite has 91 tests. This checks the Python baseline, not the availability or physics of every external executable. If the real ParmEd test is skipped, check the active Python interpreter rather than accepting the skip as a full validation.
+The v0.1.0 original and fresh-clone environments both reported 114 passing tests without skips; after the December 2026 cleanup the suite has 124 tests. This checks the Python baseline, not the availability or physics of every external executable. If the real ParmEd test is skipped, check the active Python interpreter rather than accepting the skip as a full validation.
 
 ## 3. Repository organization
 
@@ -198,7 +198,7 @@ Observed with this sequence (rigid-molecule barostat, warm start not yet in use)
 
 ### 5.1 Structure requirements
 
-Supply a single neutral molecular residue with explicit hydrogen atoms and element columns, appropriate bonding and chemically reasonable geometry. Use a three-character uppercase residue identifier beginning with a letter and followed by two uppercase letters or digits, not `HOH` (reserved for a specialized water representation). Check connectivity, stereochemistry and charge independently. The liquid preparation routine uses GAFF2, AM1-BCC charges, net charge zero and multiplicity one. It does not implement a general charged, radical, reactive or mixture preparation interface.
+Supply a single neutral molecular residue with explicit hydrogen atoms and element columns, appropriate bonding and chemically reasonable geometry. Use a three-character uppercase residue identifier beginning with a letter and followed by two uppercase letters or digits, not `HOH` (reserved for a specialized water representation). Check connectivity, stereochemistry and charge independently. The liquid preparation routine uses GAFF2, AM1-BCC charges, net charge zero and multiplicity one. Charged species, radicals, mixtures and solutions, and published models such as TIP3P water, use Mode 2 (§5.6).
 
 Structure generation from SMILES (RDKit):
 
@@ -224,8 +224,12 @@ This creates PDB and SDF files with explicit hydrogen atoms using ETKDGv3 embedd
 | `--seed` | Packmol seed; 12345 |
 | `--formula` | Optional composition check (e.g. `C6H5Cl`) |
 | `--frcmod` | Explicit supplementary parameters; repeat in load order |
+| `--cutoff` | `cutoff_radius` in Å (Mode 1 and Mode 2); 10 |
+| `--damping-wolf` | `damping_Wolf` (Wolf damping α) in 1/Å (Mode 1 and Mode 2); 0.25 |
 
-Temperature and pressure are written to the card and used as screening targets; only 300 K and 1 atm have been tested. The molecule count must be between 2 and 9,999 and the packing seed between 1 and 2,147,483,647. The cubic box side is calculated as `(N M 10^24 / (rho N_A))^(1/3)` Å, with molar mass M in g/mol and density rho in g/cm³. The code rounds the side to 0.001 Å and currently requires 20 < side < 100 Å (10 Å cutoff and reader limitations). Total atom count must fit the PDB serial field (≤99,999). Initial packing density is not an experimental prediction.
+Temperature and pressure are written to the card and used as screening targets; only 300 K and 1 atm have been tested. The molecule count must be between 2 and 9,999 and the packing seed between 1 and 2,147,483,647. The cubic box side is calculated as `(N M 10^24 / (rho N_A))^(1/3)` Å, with molar mass M in g/mol and density rho in g/cm³. The code rounds the side to 0.001 Å and requires 2·R_c < side < 100 Å (the cutoff must stay below half the box; reader limitation), i.e. 20 Å with the default 10 Å cutoff. Total atom count must fit the PDB serial field (≤99,999). Initial packing density is not an experimental prediction.
+
+`--cutoff` and `--damping-wolf` are written to the card once, at preparation; relaxation, `relax-internal-T`, thermalization and the production input inherit them, and `preparation.json` records them (`cutoff_radius_A`, `damping_wolf_per_A`). Dynemol's Wolf electrostatics keeps the damped part erfc(αr)/r and drops the rest, so a larger α discards more electrostatics; the preparation prints α·R_c and erfc(α·R_c) for the record. The density obtained depends on these settings and on the force field; their choice is not automated.
 
 ### 5.3 Parameterization sequence
 
@@ -251,6 +255,52 @@ The override is copied into the run and hashed; the agent does not invent parame
 ### 5.5 Proper and improper torsions
 
 Periodic Amber impropers are exported separately from proper dihedrals (`!NIMPHI` versus `!NPHI`). The converter accounts for the GAFF reader's ordering permutation and distinct parameter-matching symmetry. The supported improper scope is nonnegative finite force constants, positive integral periodicities, phases within 0.001° of multiples of 180°, and at most five terms. Harmonic impropers, CMAP, Urey–Bradley and additional unsupported terms are rejected. Proper 1–4 scaling is checked separately; impropers do not define scaled 1–4 pairs. See [improper export notes](README_improper_export.md) and [known issues](known_issues.md), especially DYN-001 on explicit 1–4 LJ parameters. Do not claim unrestricted Amber equivalence.
+
+### 5.6 Mode 2: user structures with a Dynemol-ready force field
+
+For mixtures, solutions, ions and published models, supply the force field in Dynemol format, one `input.prm` and one `RES.psf` per species in one directory, and one single-molecule PDB per species. Nothing is parameterized or changed: AmberTools and RDKit are not used.
+
+```bash
+dynemol-agent run-all --dynemol-ff FFDIR \
+    --component RES1 RES1.pdb N1 \
+    --component RES2 RES2.pdb N2 \
+    [--center RES1] --density RHO [--cutoff RC --damping-wolf ALPHA] --output RUN \
+    --launcher "$LAUNCHER" 2>&1 | tee RUN.run-all.log
+```
+
+`prepare` takes the same options. `--component RES PDB COUNT` is repeated once per species, in the order the species appear in `input.pdb` and in the card. `--center RES` fixes a component with count 1 at the box centre (Packmol `center`/`fixed`), for example a solute. `--density` is the density of the whole system and sets the cubic box. `--molecule`, `--residue`, `--frcmod` and `--formula` belong to Mode 1 and are rejected with `--dynemol-ff`.
+
+**Structure requirements.** Each PDB holds one molecule in fixed PDB columns, with the atoms in the order of its PSF. Every atom record carries its atom type in columns 13–16 (the PSF type) and its chemical symbol in columns 77–78. Coordinates are read from columns 31–54. Extra fields after column 78 are ignored.
+
+Before packing, the agent checks, and stops with a message naming the file, the atoms and the fix:
+
+- **Each structure:** one molecule; coordinates in columns 31–54 (a shifted record is reported as such); chemical symbols present; atom count and atom types equal to the PSF in order; chemical symbols agree with the PSF masses within 0.1 g/mol (Dynemol uses elemental masses, the agent's temperatures use PSF masses).
+- **Parameter coverage:** `input.prm` has a mass and Lennard-Jones parameters for every atom type, and parameters for every bond, angle, proper dihedral (wildcard `X` allowed) and improper listed in the PSFs. Dynemol gives an unmatched torsion zero force constant without an error, so missing terms are listed here; the agent never supplies them.
+- **Charge and box:** the system is neutral (Wolf electrostatics), and the box is between 2·R_c and 100 Å, so the cutoff (`--cutoff`, default 10 Å) stays below half the box.
+
+Nothing is created until these checks pass. If Packmol then fails, its own error lines are shown and its log is kept in `RUN/packing/`; remove the run directory before retrying.
+
+The run directory has the Mode 1 layout (`forcefield/` holds the copied `input.prm` and PSFs; `templates/` the normalized single-molecule PDBs given to Packmol), and `preparation.json` lists the species (`species`, `forcefield_files`, `center`). Relaxation, `relax-internal-T`, thermalization and the production input run unchanged. With mixtures, the thermostat and barostat mode follows Dynemol's rule `nint(max N_of_atoms / N_of_molecules)`; for a solute in many solvent molecules this is the molecular mode.
+
+### 5.7 Dissociative water (Dynemol DWFF)
+
+Dynemol switches on its dissociative water force field for a species named `HOH`; the model is chosen by `use_DWFF_type` in the card (`DIFFUSE`, Mahadevan and Garofalini 2007; `SPC_like`, Wiedemair and Hofer 2017; `QMMM`). The agent therefore accepts the residue `HOH` only with `--dwff-type`, which writes that card line:
+
+```bash
+dynemol-agent run-all --dynemol-ff FFDIR --component HOH HOH.pdb 400 --dwff-type diffuse \
+    --density 0.997 --cutoff 10.5 --damping-wolf 0.3 --output RUN --launcher "$LAUNCHER"
+```
+
+Checks added for `HOH` (from Dynemol's source: `namd2mdflex.f`, `DWFF_Build.f`, `f_DWFF.f`):
+
+- atom types OX, HX, HX (any order) and no bonds, angles, dihedrals or impropers in `HOH.psf`: the DWFF two-body term acts on every OX/HX pair, intramolecular ones included, and its three-body term replaces the H–O–H angle, so harmonic terms would count twice;
+- `SPECIALPAIRS` in `input.prm` declares `OX HX DWFF`, `OX OX DWFF` and `HX HX DWFF` (without them Dynemol never applies the model);
+- the PSF charges of OX and HX are replaced by the model's (neutral molecule), so the net-charge check counts HOH as neutral.
+
+Consequences downstream:
+
+- **Thermostat.** Dynemol forces the atomic thermostat for DWFF (`Berendsen.f`). `relax-internal-T` is then recorded as `not_required` and skipped; thermalization screens the (atomic) temperature, pressure, density and potential energy, and the internal-temperature criterion does not apply.
+- **Proton transfer.** When a proton changes oxygen, Dynemol gives it the residue number of its new oxygen. For DWFF runs the continuation, run validation and production-input checks compare atom serial, type, residue name and fragment, not residue numbers, and every continuation keeps the original residue numbering (one OX and two HX per molecule, as in the card) with the final-frame coordinates; Dynemol reassigns protons to their nearest oxygen itself.
 
 ## 6. Preliminary relaxation
 
@@ -309,13 +359,60 @@ The revised `barostat.f` translates each non-DWFF molecule rigidly in inter mode
 |---|---:|---:|---:|---|
 | `stage_00_pilot` | 20 ps | 0.2 fs | 0.1 / 0.05 ps | once |
 | `stage_NN_extension` | 10 ps | 0.2 fs | 0.1 / 0.05 ps | until the trailing 20 ps window passes or the 120 ps budget (pilot included) is used |
-| `production_check` | 10 ps | 0.1 fs | 0.1 / 0.1 ps | once, after a pass |
+| `production_check` | 10 ps | 0.2 fs | 0.1 / 0.1 ps | once, after a pass |
 
 Log and frame strides are 100 and 1,000 steps. After each pilot or extension, the trailing 20 ps window (across segment boundaries) is screened with the criteria of §8.2. When it fails, the log names the failing criteria and, for a failing temperature, the time to reach the target at its current linear rate (or that it is not approaching the target). This estimate is informative only.
 
+### 7.1a Noise-aware drift test and trial options
+
+**Drift test (default).** Every screened drift (temperatures, density, potential energy), in thermalization and in the production check, passes if it is within its fixed limit, or, if beyond it, when it is within `drift_significance` (default 2) standard errors of the drift estimate and below three times the limit. The drift's standard error is computed from the scatter of the five block means about the fitted line: σ_drift = s_res·span/√Σ(x−x̄)², with s_res the residual standard deviation (3 degrees of freedom). Using residuals keeps a steady trend from being counted as noise. With five blocks, 2σ corresponds to about 86% confidence (Student t, 3 degrees of freedom). The mean tests and the 2 SE precision tests are unchanged. `--drift-significance 0` restores the fixed-limit test; the setting is recorded under `settings` in `config.json` and `final_decision.json`.
+
+The test assumes that block means are independent around the trend. Fluctuations slower than a block look like a trend inside a single window and are still reported as drift.
+
+**Internal temperature (molecular thermostat mode): consistency check, mean only.** The thermostat acts only on molecular centres of mass; the internal temperature follows through intramolecular–intermolecular energy exchange. In a finite system with slow exchange it wanders: flexible water (1,203 molecules) moved by ±5–8 K between 10–20 ps windows around a long-run mean near 300 K, at both 0.2 and 0.1 fs. Large offsets are removed beforehand by `relax-internal-T` (§6.1). The internal temperature therefore has no drift and no separate precision test; its window mean must satisfy |mean − target| ≤ max(5 K, 2 SE), with the widened tolerance capped at 10 K. SE is the larger of the block estimate and the estimate from the integrated autocorrelation time of the whole window (`acf_se`), so slow wander widens the tolerance only as far as the data show it. A real relaxation of the internal energy keeps the mean away from the target and still fails.
+
+**Trial options (not yet defaults)** on `thermalize` and `run-all`:
+
+| Option | Effect |
+|---|---|
+| `--extension-dt FS` | Time step of the 10 ps extensions (default 0.2 fs). The duration stays 10 ps, so 0.1 fs gives 100,000 steps; log and frame strides are scaled (200 and 2,000 at 0.1 fs) so the samples stay 0.02 ps apart, as in the pilot |
+| `--extension-tau-p PS` | Pressure relaxation time of the extensions (default 0.05 ps); the pilot keeps 0.05 ps |
+
+The figure of each production check shows σ_drift as a shaded ± 2σ range around the drift line.
+
+### 7.1b Console report
+
+Each assessment window is printed as one table:
+
+```
+  stage_01_extension  |  ends at 30 ps, window 10-30 ps  |  continue (T internal: drift)
+                           mean      target      2 SE      drift  2σ noise   limit   result
+    T COM (K)             300.1     300 ± 5       0.7       +0.5       2.3       5   ok
+    T internal (K)        303.8     300 ± 5       2.6       -5.8       5.3       5   FAIL: drift
+    pressure (atm)        0.860     1 ± 0.5     0.063          -         -       -   ok
+    density (g/cm3)      1.0783           -    0.061%    +0.171%    0.025%    0.5%   ok
+    E pot (eV/mol)      -2.1577           -    0.0010    +0.0005    0.0006    0.02   ok
+```
+
+`mean` is compared with `target` (temperatures and pressure; for the internal temperature `target` shows the tolerance actually used); `2 SE` must not exceed the limit of the mean (density and energy: the drift limit); `drift` must not exceed `limit`, or, when it does, must be within `2σ noise` and below three times the limit (`ok (drift within noise)`). Density is relative to its mean and potential energy is per molecule. The result names the failing tests (`mean`, `precision`, `drift`). The production check adds its shifts from the thermalization window and the figure path; a `Result` block and, at the end of `run-all`, a `summary` block close the output. Every number is also in `final_decision.json` (`assessment.details` holds each sub-test with its value, limit and outcome).
+
+### 7.1c Resuming an interrupted thermalization
+
+If thermalization stops before `final_decision.json` is written (an analysis error, a killed job), rerunning `thermalize` or `run-all` with the same options resumes it: every segment whose MD finished and validates is assessed again from its files, never rerun; the first unfinished segment must be removed (the message names it). The options and source must equal those in `thermalization/config.json`, otherwise the agent refuses and asks to rerun with the same options or move the directory aside.
+
 ### 7.2 Production-coupling check
 
-After a pass, one 10 ps segment runs at the production settings (0.1 fs, 0.1 ps thermal and pressure coupling). It is screened on its own 10 ps window (five 2 ps blocks) and each observable's mean is compared with the passing thermalization window (shift ± combined 2 SE). The check reports; it never changes the run. If it passes, `last_directory` in `final_decision.json` is the check segment and the production input is written (§7.4); if it fails, `last_directory` remains the thermalized segment, the failing criteria are printed for review and no production input is written. `--no-production-check` (on `thermalize` and `run-all`) skips it.
+After a pass, one 10 ps segment (50,000 steps) runs at the production settings (0.2 fs, 0.1 ps thermal and pressure coupling). It is screened on its own 10 ps window (five 2 ps blocks) and each observable's mean is compared with the passing thermalization window (shift ± combined 2 SE). The check reports; it never changes the run. If it passes, `last_directory` in `final_decision.json` is the check segment and the production input is written (§7.4); if it fails, `last_directory` remains the thermalized segment, the failing criteria are printed for review and no production input is written. `--no-production-check` (on `thermalize` and `run-all`) skips it.
+
+Each check writes `production_check.png` in its directory: one panel per screened quantity (COM and internal temperature, density, pressure, potential energy per molecule) with the logged samples, the five block means and fitted drift, the check mean ± 2 SE, the acceptance band of the criterion (target ± limit for the temperatures and pressure; mean ± drift limit for density and potential energy; the limits apply to the mean and to the drift, not to single samples) and the mean of the thermalization window. Each panel title gives PASS/FAIL and the numbers judged.
+
+To repeat the check from the thermalized state, without repeating thermalization:
+
+```bash
+dynemol-agent production-check --output RUN [--damping-wolf ALPHA] [--cutoff RC] --launcher "$LAUNCHER"
+```
+
+It runs `thermalization/production_check_NN` (NN = 02, 03, …) from `thermalized_directory`, with the same 10 ps production settings; `--damping-wolf` and `--cutoff` change the electrostatics for the check and therefore for the production input written from it (the cutoff must stay below half the current box). `final_decision.json` takes the new result as `production_check` and keeps the earlier ones under `earlier_production_checks`. If the check passes and `RUN/production_input/` does not exist, the production input is written. A check run with changed electrostatics tests the thermalized state under the new settings; its shifts against the thermalization window then include the effect of the change.
 
 ### 7.3 Final decision
 
@@ -332,7 +429,7 @@ When thermalization passed **and** the production check passed, `thermalize` (an
 
 | File | Content |
 |---|---|
-| `card.inpt` | The production-check card: NPT, Berendsen, dt 0.1 fs, τ_T = τ_P = 0.1 ps, `read_velocities = true`. Length (10 ps), `MM_log_step` and `MM_frame_step` are those of the check: **adjust `t_f`, `n_t` and the output steps before running** |
+| `card.inpt` | The production-check card: NPT, Berendsen, dt 0.2 fs, τ_T = τ_P = 0.1 ps, `read_velocities = true`. Length (10 ps), `MM_log_step` and `MM_frame_step` are those of the check: **adjust `t_f`, `n_t` and the output steps before running** |
 | `input.pdb` | Final frame of the check: the prepared atom records (reliable element fields) with the final coordinates and the final (post-NPT) CRYST1 box |
 | `velocity_MM.inpt` | Velocities at the same instant (the check's `velocity_MM.out`) |
 | `input.prm`, `RES.psf` | Force field |
@@ -474,15 +571,15 @@ for warning in result.warnings:
 
 For a custom continuation from a validated source, `tools.continuation.prepare_continuation(previous, workdir, forcefield_files, duration_ps=..., steps=..., system_kind='periodic')` assembles a new directory from the endpoint. Then inspect and run separately. `tools.workflow.Stage` and `run_workflow` support a prescribed multi-stage protocol. Review the source signatures and tests for advanced use; these research interfaces are not a stable public API contract.
 
-### 11.2 Module inventory (20 modules)
+### 11.2 Module inventory (22 modules)
 
 | Subsystem | Modules (under `tools/`, suffix `.py` omitted) |
 |---|---|
-| Structure and parameterization | `smiles_to_pdb`, `pdb_utils`, `packmol`, `ambertools`, `dynemol_ff` |
+| Structure and parameterization | `smiles_to_pdb`, `pdb_utils`, `packmol`, `ambertools`, `dynemol_ff`, `prepare_dynemol` |
 | Engine integration | `dynemol`, `card_validation`, `continuation`, `run_validation` |
 | Workflow orchestration | `liquid_workflow`, `workflow`, `relax_internal_T`, `thermalization`, `production_input`, `workflow_history` |
 | Physical analysis and screening | `analysis`, `thermal`, `equilibration` |
-| Diagnostics | `visualization`, `errors` |
+| Diagnostics | `visualization`, `errors`, `check_plot` |
 
 The command-line drivers are invoked with `python3 -m tools.MODULE` from the repository root. Many modules are libraries, not CLI applications; use the source and unit tests for their functions. The legacy experiment scripts should not be mistaken for the recommended workflow entry points.
 
@@ -510,14 +607,14 @@ Expected failures (input checks, external programs, files) end the command with 
 
 ```
 PREPARE FAILED [input_structure]
-3 of 3 atom records have no element symbol (PDB columns 77-78).
+3 of 3 atom records have no chemical symbol (PDB columns 77-78).
   line 4: HETATM    1 HW   WAT     1       9.626   6.787  12.673
   ...
 Where: molecules/WAT.pdb
 Fix:   generate the structure from SMILES: python -m tools.smiles_to_pdb ...
 ```
 
-The bracket names the stage (`input`, `input_structure`, `parameterization`, `topology`, `composition`, `box`, `forcefield_export`). Add `--debug` after the subcommand to see the traceback. Unexpected errors (program defects) always show their traceback. A failed preparation also writes `preparation_failure.json` when it reaches the force-field export.
+The bracket names the stage (`input`, `input_structure`, `parameterization`, `topology`, `composition`, `box`, `forcefield_export`, `prepare_dynemol`). Add `--debug` after the subcommand to see the traceback. Unexpected errors (program defects) always show their traceback. A failed preparation also writes `preparation_failure.json` when it reaches the force-field export.
 
 When the export finds conflicting parameters and the repository holds a validated override for that residue name (`molecules/RES.frcmod`, e.g. `DMS.frcmod` for DMSO), the message names it. The override is never applied automatically: pass it with `--frcmod` in a fresh `--output`.
 
@@ -571,7 +668,7 @@ Keep the agent repository and the Fortran repository under separate version cont
 - A successful launcher exit, numerical validation, screening pass and scientific production readiness are distinct milestones. A fixed-duration run is not necessarily equilibrated.
 - `relax-internal-T` applies to molecular-thermostat, fully flexible liquids; it resets internal velocities and does not modify coordinates, force field or thermostat. Its convergence rule uses tail means of 0.5 ps cycles.
 - Thermalization extends in fixed 10 ps segments; it does not change force-field parameters, thermostat, time step or budget autonomously, and the production check reports without acting.
-- Python regression tests do not validate all combinations of external tools and engine branches. The documented baseline passed 114 tests in the original environment and independent GitHub clone, 131 after the addition of `relax-internal-T`, 77 after the December 2026 cleanup and 91 with the error-message and production-input tests; the examples in this guide were source-checked but not newly executed against the external MD engine.
+- Python regression tests do not validate all combinations of external tools and engine branches. The documented baseline passed 114 tests in the original environment and independent GitHub clone, 131 after the addition of `relax-internal-T`, 77 after the December 2026 cleanup and 124 with the error-message, production-input and Mode 2 tests; the examples in this guide were source-checked but not newly executed against the external MD engine.
 
 ## 14. Further documentation
 

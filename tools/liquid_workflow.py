@@ -13,10 +13,15 @@ from pathlib import Path
 import re
 import sys
 import shutil
+from datetime import datetime
 
+from . import report
 from .errors import AgentError, report_failure
 
 NA = 6.02214076e23
+# Wolf electrostatics defaults (Dynemol card: cutoff_radius in A, damping_Wolf in 1/A).
+DEFAULT_CUTOFF_A = 10.0
+DEFAULT_DAMPING_WOLF = 0.25
 # Validated parameter overrides kept in the repository, keyed by residue name.
 OVERRIDE_LIBRARY = Path(__file__).resolve().parents[1]/'molecules'
 
@@ -62,7 +67,28 @@ def validate_packing(path, template, residue, count, tolerance, box):
     return distances
 
 
-def write_card(path, residue, count, atoms, temperature, pressure):
+def check_electrostatics(cutoff, damping):
+    """Validate cutoff_radius and damping_Wolf; print alpha*Rc and erfc(alpha*Rc) for the record."""
+    if not (math.isfinite(cutoff) and cutoff > 0):
+        raise AgentError(f'--cutoff must be a positive number of angstrom (got {cutoff}).', stage='input')
+    if not (math.isfinite(damping) and damping >= 0):
+        raise AgentError(f'--damping-wolf must be zero or a positive number in 1/A (got {damping}).',
+                         stage='input')
+    x = damping * cutoff
+    report.out(f'    {"electrostatics":<19}Wolf, cutoff {cutoff:g} A, damping {damping:g} 1/A '
+               f'(alpha*Rc {x:.3g}, erfc {math.erfc(x):.2g})')
+
+
+def card_real(x):
+    """Real number in Dynemol card syntax, e.g. 11.d0, 0.2d0."""
+    text = format(float(x), '.10g')
+    if 'e' in text:
+        return text.replace('e', 'd')
+    return (text if '.' in text else text + '.') + 'd0'
+
+
+def write_card(path, residue, count, atoms, temperature, pressure,
+               cutoff=DEFAULT_CUTOFF_A, damping=DEFAULT_DAMPING_WOLF):
     Path(path).write_text(f'''DRIVER = MM_Dynamics
 file_type = structure
 file_format = pdb
@@ -81,8 +107,8 @@ temperature = {temperature:.12g}
 thermal_relaxation_time = 0.00005
 pressure = {pressure:.12g}
 pressure_relaxation_time = 0.00005
-cutoff_radius = 10.d0
-damping_Wolf = 0.25d0
+cutoff_radius = {card_real(cutoff)}
+damping_Wolf = {card_real(damping)}
 driver_MM = MM_Dynamics
 read_velocities = false
 MM_input_format = GAFF
@@ -119,8 +145,12 @@ def leap_script(residue, mol2, frcmod, overrides):
     return '\n'.join(lines) + '\n'
 
 
-def check_single_molecule_pdb(source):
-    """Atom records of a one-molecule PDB, or an AgentError naming the offending lines."""
+def check_single_molecule_pdb(source, fix_missing_elements=None):
+    """Atom records of a one-molecule PDB, or an AgentError naming the offending lines.
+
+    Every atom record must carry its atom type (columns 13-16) and chemical symbol
+    (columns 77-78).
+    """
     stage = 'input_structure'
     fix_regen = ('generate the structure from SMILES: python -m tools.smiles_to_pdb '
                  '--smiles "..." --residue RES --output DIR')
@@ -129,14 +159,28 @@ def check_single_molecule_pdb(source):
     if not numbered:
         raise AgentError('The PDB file has no ATOM or HETATM records.', stage=stage,
                          where=source, fix=fix_regen)
+    # Fixed columns first: a shifted record also misplaces the chemical symbol.
+    shifted = []
+    for i, s in numbered:
+        try:
+            if not all(math.isfinite(float(s[j:j+8])) for j in (30, 38, 46)):
+                raise ValueError
+        except ValueError:
+            shifted.append((i, s))
+    if shifted:
+        raise AgentError(f'{len(shifted)} atom record(s) have no coordinates in PDB columns 31-38, '
+                         '39-46, 47-54 (fields shifted?).', stage=stage, where=source,
+                         details=[f'line {i}: {s.rstrip()}' for i, s in shifted[:5]],
+                         fix='write x, y, z as %8.3f starting at column 31; Packmol and Dynemol '
+                             'read fixed columns.')
     missing = [(i, s) for i, s in numbered if not s[76:78].strip()]
     if missing:
         raise AgentError(
-            f'{len(missing)} of {len(numbered)} atom records have no element symbol '
+            f'{len(missing)} of {len(numbered)} atom records have no chemical symbol '
             '(PDB columns 77-78).', stage=stage, where=source,
             details=[f'line {i}: {s.rstrip()}' for i, s in missing[:5]]
                     + (['...'] if len(missing) > 5 else []),
-            fix=f'{fix_regen}; or add the element symbols to columns 77-78.')
+            fix=fix_missing_elements or f'{fix_regen}; or add the element symbols to columns 77-78.')
     residues = sorted({(s[17:20].strip(), s[21:27].strip()) for _, s in numbered})
     if len(residues) != 1:
         raise AgentError(f'Expected one molecule (one residue); found {len(residues)}.',
@@ -159,7 +203,8 @@ def known_override(residue, frcmods):
 
 
 def prepare(source, output, *, residue, count, density, temperature=300.,
-            pressure=1., tolerance=2., seed=12345, expected_formula=None, frcmods=()):
+            pressure=1., tolerance=2., seed=12345, expected_formula=None, frcmods=(),
+            cutoff=DEFAULT_CUTOFF_A, damping=DEFAULT_DAMPING_WOLF):
     source = Path(source)
     if not source.is_file():
         raise AgentError('Molecule file not found.', stage='input', where=source,
@@ -184,6 +229,7 @@ def prepare(source, output, *, residue, count, density, temperature=300.,
         raise AgentError(f'--count must be between 2 and 9999 (got {count}).', stage='input')
     if not 1 <= seed <= 2147483647:
         raise AgentError(f'--seed must be between 1 and 2147483647 (got {seed}).', stage='input')
+    check_electrostatics(cutoff, damping)
     for f in frcmods:
         if not Path(f).is_file():
             raise AgentError('Parameter override file not found.', stage='input', where=f,
@@ -253,12 +299,13 @@ def prepare(source, output, *, residue, count, density, temperature=300.,
     length = box_length(count, mass, density)
     # Use the same cell in Packmol and in the rounded PDB CRYST1 record.
     side = round(length, 3)
-    if side <= 20.0 or side >= 100.0:
-        lo = math.floor(20.0**3 * density * NA / (mass * 1e24)) + 1
+    if side <= 2*cutoff or side >= 100.0:
+        lo = math.floor((2*cutoff)**3 * density * NA / (mass * 1e24)) + 1
         hi = math.ceil(100.0**3 * density * NA / (mass * 1e24)) - 1
-        raise AgentError(f'{count} molecules give a {side:.2f} A box; it must be between 20 and 100 A '
-                         '(10 A cutoff and PDB reader limits).', stage='box',
-                         fix=f'use --count between {lo} and {hi} at this density.')
+        raise AgentError(f'{count} molecules give a {side:.2f} A box; it must be between {2*cutoff:g} and '
+                         f'100 A (the {cutoff:g} A cutoff must stay below half the box; PDB reader limit).',
+                         stage='box', fix=f'use --count between {lo} and {hi} at this density, '
+                                          'or a shorter --cutoff.')
     box = (side,)*3
     ffdir = root/'forcefield'
     try:
@@ -289,7 +336,7 @@ def prepare(source, output, *, residue, count, density, temperature=300.,
     structure = convert_to_dynemol(packed, box, mapping, root/'input.pdb')
     distances = validate_packing(structure, template, residue, count, tolerance, box)
     card = root/'card.inpt'
-    write_card(card, residue, count, atoms, temperature, pressure)
+    write_card(card, residue, count, atoms, temperature, pressure, cutoff, damping)
     result = validate_card(card, structure, system_kind='periodic')
     if not result.ok:
         raise ValueError('Card validation failed: ' + '; '.join(result.errors))
@@ -300,13 +347,19 @@ def prepare(source, output, *, residue, count, density, temperature=300.,
                     reference_density_g_cm3=density, box_A=box,
                     realized_density_g_cm3=count*mass*1e24/(NA*side**3),
                     temperature_K=temperature, pressure_atm=pressure,
+                    cutoff_radius_A=cutoff, damping_wolf_per_A=damping,
                     packing_tolerance_A=tolerance, packing_seed=seed,
                     distances=distances, tleap_warning_count=int(match.group(2)),
                     card_warnings=list(result.warnings), supplementary_frcmods=overrides,
                     files={str(p.relative_to(root)):checksum(p) for p in files})
     (root/'preparation.json').write_text(json.dumps(manifest, indent=2)+'\n')
-    print(json.dumps(manifest, indent=2))
+    report.preparation(manifest, root)
     return manifest
+
+
+def forcefield_names(m):
+    """input.prm and the PSF files of a preparation manifest (Mode 1 or Mode 2)."""
+    return list(m.get('forcefield_files') or ['input.prm', f"{m['residue']}.psf"])
 
 
 def load_preparation(root):
@@ -353,7 +406,7 @@ def relax(root, launcher, warm_start=True, warm_start_seed=20261212):
                 pressure_relaxation_time=tp, MM_log_step=100, MM_frame_step=1000))
                 for name, duration, steps, tt, tp in settings]
     return run_workflow(root/'relaxation', root/'input.pdb',
-                        [root/'forcefield/input.prm', root/f"forcefield/{m['residue']}.psf"],
+                        [root/'forcefield'/n for n in forcefield_names(m)],
                         root/'card.inpt', protocol, system_kind='periodic', launcher=launcher,
                         initial_velocities=velocities)
 
@@ -373,7 +426,7 @@ def relax_internal_t(root, launcher, dry_run, settings=None):
         raise ValueError('Thermalization already started; relax-internal-T must precede it')
     settings = settings or InternalTSettings(temperature_K=float(m['temperature_K']))
     return run_relax_internal_T(relaxation_endpoint(root), root/'relax_internal_T',
-                      ['input.prm', f"{m['residue']}.psf"], launcher=launcher,
+                      forcefield_names(m), launcher=launcher,
                       settings=settings, dry_run=dry_run)
 
 
@@ -394,21 +447,62 @@ def thermalization_source(root):
     return relaxation_endpoint(root)
 
 
-def thermalize(root, launcher, dry_run, production_check=True):
+def thermalization_settings(production_check=True, extension_dt=None, extension_tau_p=None,
+                            drift_significance=None):
+    """Settings with optional trial changes to the extensions and the drift test.
+
+    Extensions keep their duration (10 ps); a different time step changes the number of
+    steps, and the log/frame strides are scaled so the sampling interval stays that of
+    the pilot (the rolling window needs one sampling grid).
+    """
+    from dataclasses import replace
+    from .equilibration import Criteria
+    from .thermalization import Settings
+    s = Settings(run_check=production_check)
+    ext = s.extension
+    if extension_dt is not None or extension_tau_p is not None:
+        dt = ext.dt_fs if extension_dt is None else float(extension_dt)
+        log = s.pilot.log_step*s.pilot.dt_fs/dt
+        frame = s.pilot.frame_step*s.pilot.dt_fs/dt
+        if not (dt > 0 and abs(log-round(log)) < 1e-9 and abs(frame-round(frame)) < 1e-9):
+            raise AgentError(f'--extension-dt {dt:g} fs does not divide the pilot sampling interval '
+                             f'({s.pilot.log_step*s.pilot.dt_fs/1000:g} ps).', stage='input')
+        ext = replace(ext, dt_fs=dt, log_step=round(log), frame_step=round(frame),
+                      barostat_ps=ext.barostat_ps if extension_tau_p is None else float(extension_tau_p))
+        ext.steps()
+    criteria = s.criteria
+    if drift_significance is not None:
+        if not drift_significance >= 0:
+            raise AgentError('--drift-significance must be zero (off) or positive.', stage='input')
+        criteria = replace(criteria, drift_significance=float(drift_significance))
+    return replace(s, extension=ext, criteria=criteria)
+
+
+def thermalize(root, launcher, dry_run, production_check=True, settings=None):
     """Pilot, extensions and production-coupling check (tools.thermalization)."""
-    from .thermalization import run_thermalization, Settings
+    from .thermalization import run_thermalization
     from .production_input import write_production_input
     m = load_preparation(root)
     result = run_thermalization(thermalization_source(root), root/'thermalization',
-                                ['input.prm', f"{m['residue']}.psf"], launcher=launcher,
-                                settings=Settings(run_check=production_check), dry_run=dry_run)
+                                forcefield_names(m), launcher=launcher,
+                                settings=settings or thermalization_settings(production_check),
+                                dry_run=dry_run)
     if not dry_run:
-        try:
-            write_production_input(root)
-        except AgentError as exc:
-            # Thermalization itself finished; only the hand-off is withheld.
-            print(f'NO PRODUCTION INPUT WRITTEN\n{exc}', flush=True)
+        _hand_off(root, write_production_input)
     return result
+
+
+def _hand_off(root, write):
+    """Write the production input, or say in one line why it is withheld."""
+    from .report import result_block
+    try:
+        write(root)
+    except AgentError as exc:
+        # Thermalization itself finished; only the hand-off is withheld.
+        check_failed = 'did not pass' in exc.problem and 'check' in exc.problem
+        result_block(header=False, rows=[('production input', 'not written: ' + (
+            'the production check did not pass; review it before production' if check_failed
+            else exc.problem + (f' {exc.fix}' if exc.fix else '')))])
 
 
 def parse_formula(text):
@@ -464,13 +558,16 @@ def _phase_state(root, phase):
     if not d.exists():
         return 'pending'
     if not (d/'final_decision.json').is_file():
+        if (d/'config.json').is_file():
+            return 'resume'          # finished segments are reused by run_thermalization
         raise ValueError(f'{d} exists without final_decision.json; inspect it '
                          '(move it aside to rerun thermalization)')
     return 'done'
 
 
 def run_all(root, *, launcher='~/bin/run-SN.sh', prepare_kwargs=None, internal_settings=None,
-            skip_internal_T=False, stop_after=None, warm_start=True, production_check=True):
+            skip_internal_T=False, stop_after=None, warm_start=True, production_check=True,
+            thermal_settings=None):
     """Run prepare -> relax -> relax-internal-T -> thermalize, skipping finished phases.
 
     Progress is recorded in RUN/pipeline.json. Rerunning the same command resumes after
@@ -489,44 +586,63 @@ def run_all(root, *, launcher='~/bin/run-SN.sh', prepare_kwargs=None, internal_s
 
     for phase in PHASES:
         if phase == 'relax-internal-T' and skip_internal_T:
-            print(f'=== {phase}: skipped (--skip-relax-internal-T)', flush=True)
+            report.section(f'{phase}: skipped (--skip-relax-internal-T)')
         elif _phase_state(root, phase) == 'done':
             if phase == 'prepare':
                 m = load_preparation(root)
-                if prepare_kwargs:
+                if prepare_kwargs and 'components' in prepare_kwargs:
+                    expected = dict(species=[[r, n] for r, _, n in prepare_kwargs['components']],
+                                    reference_density_g_cm3=prepare_kwargs['density'])
+                    found = dict(species=[[x['residue'], x['count']] for x in m.get('species', [])],
+                                 reference_density_g_cm3=m.get('reference_density_g_cm3'))
+                    if found != expected:
+                        raise ValueError(f'Existing preparation differs from the arguments: {found} != {expected}')
+                elif prepare_kwargs:
                     expected = dict(residue=prepare_kwargs['residue'], count=prepare_kwargs['count'],
                                     reference_density_g_cm3=prepare_kwargs['density'])
                     found = {k: m.get(k) for k in expected}
                     if found != expected:
                         raise ValueError(f'Existing preparation differs from the arguments: {found} != {expected}')
-            print(f'=== {phase}: already finished, skipping', flush=True)
+            report.section(f'{phase}: already finished, skipping')
         else:
             if phase == 'prepare' and not prepare_kwargs:
-                raise ValueError('No preparation found: give --molecule, --residue and --density')
+                raise ValueError('No preparation found: give --molecule, --residue and --density '
+                                 '(or --dynemol-ff, --component and --density)')
             entry = dict(phase=phase, started_at=_now())
-            print(f'=== {phase}: starting ({entry["started_at"]})', flush=True)
+            report.section(phase, entry['started_at'])
             try:
-                if phase == 'prepare':
+                if phase == 'prepare' and 'components' in prepare_kwargs:
+                    from .prepare_dynemol import prepare_dynemol
+                    prepare_dynemol(**prepare_kwargs, output=root)
+                elif phase == 'prepare':
                     prepare(**prepare_kwargs, output=root)
                 elif phase == 'relax':
                     relax(root, launcher, warm_start=warm_start)
                 elif phase == 'relax-internal-T':
                     relax_internal_t(root, launcher, False, internal_settings)
                 else:
-                    thermalize(root, launcher, False, production_check)
+                    thermalize(root, launcher, False, production_check, thermal_settings)
             except BaseException as exc:
                 entry.update(status='interrupted' if isinstance(exc, KeyboardInterrupt) else 'failed',
                              error=str(exc), ended_at=_now())
                 record(entry)
-                print(f'=== {phase}: {entry["status"]}: {exc}', flush=True)
+                report.out(f'\n=== {phase} {entry["status"]} after {_elapsed(entry)}: {exc}')
                 raise
             entry.update(status='completed', ended_at=_now())
             record(entry)
-            print(f'=== {phase}: completed ({entry["ended_at"]})', flush=True)
+            report.out(f'\n    {phase} completed in {_elapsed(entry)}')
         if phase == stop_after:
-            print(f'=== stopping after {phase} as requested', flush=True)
+            report.out(f'\n=== stopping after {phase} as requested')
             return summarize_pipeline(root)
     return summarize_pipeline(root)
+
+
+def _elapsed(entry):
+    seconds = (datetime.fromisoformat(entry['ended_at'])
+               - datetime.fromisoformat(entry['started_at'])).total_seconds()
+    h, rest = divmod(int(round(seconds)), 3600)
+    m, s = divmod(rest, 60)
+    return f'{h} h {m:02d} min' if h else f'{m} min {s:02d} s' if m else f'{seconds:.1f} s'
 
 
 def summarize_pipeline(root):
@@ -556,8 +672,37 @@ def summarize_pipeline(root):
     times = [summary.get(k) or 0. for k in ('relax_ps', 'relax_internal_T_ps', 'thermalization_ps',
                                             'production_check_ps')]
     summary['total_md_ps'] = sum(times)
-    print('=== summary: ' + json.dumps(summary, indent=2), flush=True)
+    _print_summary(root, summary, json.loads(decision.read_text()) if decision.is_file() else None)
     return summary
+
+
+def _print_summary(root, s, decision):
+    f = lambda x: f'{x:g} ps'
+    parts = []
+    if s.get('relax_ps') is not None:
+        parts.append(f'relax {f(round(s["relax_ps"], 3))}')
+    if s.get('relax_internal_T_ps') is not None:
+        parts.append(f'relax-internal-T {f(s["relax_internal_T_ps"])} ({s["relax_internal_T_cycles"]} cycles, '
+                     f'{s["relax_internal_T_status"]})')
+    if s.get('thermalization_ps') is not None:
+        parts.append(f'thermalization {f(s["thermalization_ps"])}')
+    if s.get('production_check_ps'):
+        parts.append(f'check {f(s["production_check_ps"])}')
+    rows = [('MD time', f'{f(round(s["total_md_ps"], 3))} = ' + ' + '.join(parts) if parts else '0 ps')]
+    if decision:
+        from .thermalization import _check_summary
+        passed = s['thermalization_action'] == 'passes_screening'
+        rows.append(('thermalization', f'PASS after {f(s["thermalization_ps"])}' if passed
+                     else f'not passed: {s.get("thermalization_reason")}'))
+        if decision.get('production_check'):
+            rows.append(('production check', _check_summary(decision['production_check'])))
+        rows.append(('production input', report.short(s['production_input']) if s['production_input']
+                     else 'not written'))
+        if s.get('last_directory'):
+            rows.append(('continue from', report.short(s['last_directory'])))
+    report.section('summary')
+    for label, value in rows:
+        report.out(f'    {label:<19}{value}')
 
 
 def main():
@@ -566,11 +711,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest='phase', required=True)
     p = subs.add_parser('prepare')
-    p.add_argument('--molecule', required=True, type=Path)
+    p.add_argument('--molecule', type=Path, help='Mode 1: single-molecule PDB (GAFF2 via AmberTools)')
     p.add_argument('--output', required=True, type=Path)
-    p.add_argument('--residue', required=True)
+    p.add_argument('--residue', help='Mode 1: residue name')
     p.add_argument('--count', type=int, default=100)
-    p.add_argument('--density', type=float, required=True)
+    p.add_argument('--density', type=float, required=True, help='g/cm3; for Mode 2 the whole system')
     p.add_argument('--temperature', type=float, default=300.)
     p.add_argument('--pressure', type=float, default=1.)
     p.add_argument('--tolerance', type=float, default=2.)
@@ -590,6 +735,7 @@ def main():
         if phase == 'thermalize':
             q.add_argument('--no-production-check', action='store_true',
                            help='skip the 10 ps check at production coupling')
+            trial_options(q)
         if phase == 'relax-internal-T':
             q.add_argument('--cycle-ps', type=float, default=.5)
             q.add_argument('--max-cycles', type=int, default=10)
@@ -598,6 +744,13 @@ def main():
     q = subs.add_parser('production-input',
                         help='(re)write RUN/production_input from a passed production check')
     q.add_argument('--output', required=True, type=Path)
+    q = subs.add_parser('production-check',
+                        help='repeat the 10 ps production check from the thermalized state '
+                             '(production_check_NN), optionally with new electrostatics')
+    q.add_argument('--output', required=True, type=Path)
+    q.add_argument('--launcher', default='~/bin/run-SN.sh')
+    q.add_argument('--cutoff', type=float, help='cutoff_radius in A for the check and production')
+    q.add_argument('--damping-wolf', type=float, help='damping_Wolf in 1/A for the check and production')
     r = subs.add_parser('run-all', help='prepare, relax, relax-internal-T and thermalize in one command')
     r.add_argument('--output', required=True, type=Path)
     r.add_argument('--launcher', default='~/bin/run-SN.sh')
@@ -620,6 +773,19 @@ def main():
     r.add_argument('--no-production-check', action='store_true',
                    help='skip the 10 ps check at production coupling')
     r.add_argument('--stop-after', choices=PHASES)
+    trial_options(r)
+    for q in (p, r):
+        q.add_argument('--cutoff', type=float, default=DEFAULT_CUTOFF_A,
+                       help=f'cutoff_radius in A (default {DEFAULT_CUTOFF_A:g}); box must exceed twice it')
+        q.add_argument('--damping-wolf', type=float, default=DEFAULT_DAMPING_WOLF,
+                       help=f'damping_Wolf in 1/A (default {DEFAULT_DAMPING_WOLF:g})')
+        q.add_argument('--dynemol-ff', type=Path,
+                       help='Mode 2: directory with input.prm and one RES.psf per component')
+        q.add_argument('--component', nargs=3, action='append', metavar=('RES', 'PDB', 'COUNT'),
+                       help='Mode 2: species, single-molecule PDB with PSF atom types, count; repeat')
+        q.add_argument('--center', metavar='RES', help='Mode 2: component (count 1) fixed at the box centre')
+        q.add_argument('--dwff-type', choices=['diffuse', 'spc_like', 'qmmm'],
+                       help="Mode 2: Dynemol's dissociative water model for the HOH component")
     for sub in subs.choices.values():
         sub.add_argument('--debug', action='store_true',
                          help='show the Python traceback for expected failures')
@@ -635,6 +801,36 @@ def main():
         sys.exit(2)
 
 
+def trial_options(q):
+    q.add_argument('--extension-dt', type=float,
+                   help='time step of the 10 ps extensions in fs (default 0.2)')
+    q.add_argument('--extension-tau-p', type=float,
+                   help='pressure relaxation time of the extensions in ps (default 0.05)')
+    q.add_argument('--drift-significance', type=float,
+                   help='noise-aware drift test: a drift over its limit passes if within this many '
+                        'standard errors of the drift and below 3x the limit (default 2; 0 = off)')
+
+
+def _mode2_kwargs(parser, a, tolerance, seed):
+    """Mode 2 arguments, or None for Mode 1; rejects mixed or incomplete options."""
+    if a.dynemol_ff is None and not a.component and a.center is None and a.dwff_type is None:
+        return None
+    if a.dynemol_ff is None or not a.component or a.density is None:
+        parser.error('Mode 2 needs --dynemol-ff, at least one --component and --density')
+    if a.molecule is not None or a.residue is not None or a.frcmod or a.formula:
+        parser.error('--molecule/--residue/--frcmod/--formula belong to Mode 1, not --dynemol-ff')
+    components = []
+    for res, pdb, count in a.component:
+        try:
+            components.append((res, Path(pdb), int(count)))
+        except ValueError:
+            parser.error(f'--component {res}: COUNT must be an integer')
+    return dict(components=components, forcefield_dir=a.dynemol_ff, density=a.density,
+                center=a.center, temperature=a.temperature, pressure=a.pressure,
+                tolerance=tolerance, seed=seed, cutoff=a.cutoff, damping=a.damping_wolf,
+                dwff_type=a.dwff_type)
+
+
 def _dispatch(parser, a):
     if a.phase == 'run-all':
         from .relax_internal_T import InternalTSettings
@@ -642,29 +838,50 @@ def _dispatch(parser, a):
             formula = parse_formula(a.formula)
         except ValueError as exc:
             parser.error(str(exc))
+        kwargs = _mode2_kwargs(parser, a, a.packing_tolerance, a.packing_seed)
         given = [a.molecule, a.residue, a.density]
-        if any(v is not None for v in given) and not all(v is not None for v in given):
+        if kwargs is None and any(v is not None for v in given) and not all(v is not None for v in given):
             parser.error('--molecule, --residue and --density go together')
-        kwargs = None if a.molecule is None else dict(
-            source=a.molecule, residue=a.residue, count=a.count, density=a.density,
-            temperature=a.temperature, pressure=a.pressure, tolerance=a.packing_tolerance,
-            seed=a.packing_seed, expected_formula=formula, frcmods=a.frcmod)
+        if kwargs is None and a.molecule is not None:
+            kwargs = dict(
+                source=a.molecule, residue=a.residue, count=a.count, density=a.density,
+                temperature=a.temperature, pressure=a.pressure, tolerance=a.packing_tolerance,
+                seed=a.packing_seed, expected_formula=formula, frcmods=a.frcmod,
+                cutoff=a.cutoff, damping=a.damping_wolf)
         run_all(a.output, launcher=a.launcher, prepare_kwargs=kwargs,
                 internal_settings=InternalTSettings(a.temperature, a.cycle_ps, a.max_cycles,
                                                     a.internal_tolerance, a.internal_seed),
                 skip_internal_T=a.skip_relax_internal_T, stop_after=a.stop_after,
-                warm_start=not a.no_warm_start, production_check=not a.no_production_check)
+                warm_start=not a.no_warm_start, production_check=not a.no_production_check,
+                thermal_settings=thermalization_settings(not a.no_production_check, a.extension_dt,
+                                                         a.extension_tau_p, a.drift_significance))
     elif a.phase == 'prepare':
+        kwargs = _mode2_kwargs(parser, a, a.tolerance, a.seed)
+        if kwargs is not None:
+            from .prepare_dynemol import prepare_dynemol
+            prepare_dynemol(**kwargs, output=a.output)
+            return
+        if a.molecule is None or a.residue is None:
+            parser.error('Mode 1 needs --molecule and --residue (or use --dynemol-ff and --component)')
         try:
             formula = parse_formula(a.formula)
         except ValueError as exc:
             parser.error(str(exc))
         prepare(a.molecule, a.output, residue=a.residue, count=a.count,
                 density=a.density, temperature=a.temperature, pressure=a.pressure,
-                tolerance=a.tolerance, seed=a.seed, expected_formula=formula, frcmods=a.frcmod)
+                tolerance=a.tolerance, seed=a.seed, expected_formula=formula, frcmods=a.frcmod,
+                cutoff=a.cutoff, damping=a.damping_wolf)
     elif a.phase == 'production-input':
         from .production_input import write_production_input
         write_production_input(a.output.resolve(strict=True))
+    elif a.phase == 'production-check':
+        from .thermalization import run_production_check
+        from .production_input import write_production_input
+        root = a.output.resolve(strict=True)
+        result = run_production_check(root/'thermalization', launcher=a.launcher,
+                                      updates=dict(cutoff_radius=a.cutoff, damping_Wolf=a.damping_wolf))
+        if result['production_check']['status'] == 'passes_screening':
+            _hand_off(root, write_production_input)
     elif a.phase == 'relax':
         relax(a.output.resolve(strict=True), a.launcher, warm_start=not a.no_warm_start)
     elif a.phase == 'relax-internal-T':
@@ -674,7 +891,9 @@ def _dispatch(parser, a):
                                   a.max_cycles, a.tolerance, a.seed)
         relax_internal_t(root, a.launcher, a.dry_run, settings)
     else:
-        thermalize(a.output.resolve(strict=True), a.launcher, a.dry_run, not a.no_production_check)
+        thermalize(a.output.resolve(strict=True), a.launcher, a.dry_run, not a.no_production_check,
+                   thermalization_settings(not a.no_production_check, a.extension_dt,
+                                           a.extension_tau_p, a.drift_significance))
 
 
 if __name__ == '__main__':
