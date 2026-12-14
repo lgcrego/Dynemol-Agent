@@ -362,13 +362,28 @@ def _check_summary(check):
     return 'FAIL (' + '; '.join(failing) + ')' if failing else f"FAIL ({check['status']})"
 
 
+def _seed_window(rolling, history, n_molecules, T, P):
+    """Load the finished thermalization segments (pilot and extensions) into a rolling window."""
+    for record in history:
+        if not (record.get('stage', '').startswith('stage_') and record.get('status') == 'completed'):
+            continue
+        path, dt = Path(record['directory']), record['dt_fs']
+        stage = assess_run(path, dt, record['steps'], n_molecules, target_temperature=T, target_pressure=P)
+        times, values = observations(path, dt, record['start_time_ps'], n_molecules)
+        rolling.append(times, values, stage)
+
+
 def run_production_check(thermalization_dir, *, launcher='~/bin/run-SN.sh', regime=Settings().check,
-                         updates=None):
+                         updates=None, extend_ps=0.):
     """Repeat the production check from the thermalized state, as production_check_NN.
 
     `updates` may change cutoff_radius and damping_Wolf for the check (and so for the
     production input written from it). The previous check is kept in
     final_decision.json under `earlier_production_checks`.
+
+    `extend_ps` first continues the thermalization by that many ps in extension segments
+    (stage_NN_extension, extension settings); the trailing window is screened again and,
+    if it passes, the check starts from the new end. Otherwise no check is run.
     """
     from .continuation import read_final_frame
     from .errors import AgentError
@@ -403,6 +418,46 @@ def run_production_check(thermalization_dir, *, launcher='~/bin/run-SN.sh', regi
     runner = _Runner(output, history, source, names, n_molecules, T, P, launcher)
     saved = result.get('settings', {}).get('criteria')
     criteria = Criteria(**saved) if saved else Criteria()
+    if extend_ps:
+        extension = Regime(**result['settings']['extension']) if 'extension' in result.get('settings', {}) \
+            else Settings().extension
+        count = extend_ps/extension.duration_ps
+        if extend_ps < 0 or abs(count-round(count)) > 1e-9:
+            raise AgentError(f'--extend {extend_ps:g} ps is not a whole number of '
+                             f'{extension.duration_ps:g} ps extensions.', stage='production_check')
+        window_ps = result.get('settings', {}).get('window_ps', Settings().window_ps)
+        rolling = RollingAssessment(window_ps, criteria=criteria, target_temperature=T, target_pressure=P)
+        _seed_window(rolling, history, n_molecules, T, P)
+        index = max(int(r['stage'][6:8]) for r in history
+                    if r.get('stage', '').startswith('stage_') and r.get('status') == 'completed')
+        elapsed = result['final_time_ps']
+        out()
+        report.regime('Extensions', extension, f'   {extend_ps:g} ps before the check')
+        for _ in range(round(count)):
+            index += 1
+            stage = f'stage_{index:02d}_extension'
+            assessment = runner.segment(stage, extension, elapsed, rolling)
+            elapsed += extension.duration_ps
+            report.window(stage, f'ends at {elapsed:g} ps', f'{max(0., elapsed-window_ps):g}-{elapsed:g} ps',
+                          assessment, n_molecules)
+        result.setdefault('extensions_after_thermalization', []).append(
+            dict(extend_ps=extend_ps, from_directory=str(source), to_directory=str(runner.previous),
+                 status=assessment['status'], completed_at=timestamp()))
+        result.update(final_time_ps=elapsed, thermalized_directory=str(runner.previous),
+                      last_directory=str(runner.previous), assessment=assessment)
+        if 'total_steps' in result:
+            result['total_steps'] += round(count)*extension.steps()
+        if assessment['status'] != 'passes_screening':
+            result['decision'] = dict(action=assessment['status'],
+                                      reason=f'Extended window failing: {", ".join(_failures(assessment))}')
+            result['updated_at'] = timestamp()
+            _dump(decision_path, result)
+            report.result_block([('extension', f'{extend_ps:g} ps: the window no longer passes '
+                                  f'({"; ".join(report._failed_tests(assessment.get("details", {})))}); '
+                                  'no check run'),
+                                 ('continue from', report.short(result['last_directory']))])
+            return result
+        source = runner.previous
     check = _production_check(runner, name, regime, result['final_time_ps'], result['assessment'], updates,
                               criteria=criteria)
     if 'production_check' in result:

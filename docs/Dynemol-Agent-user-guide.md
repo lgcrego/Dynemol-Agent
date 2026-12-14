@@ -421,10 +421,12 @@ Each check writes `production_check.png` in its directory: one panel per screene
 To repeat the check from the thermalized state, without repeating thermalization:
 
 ```bash
-dynemol-agent production-check --output RUN [--damping-wolf ALPHA] [--cutoff RC] --launcher "$LAUNCHER"
+dynemol-agent production-check --output RUN [--extend PS] [--damping-wolf ALPHA] [--cutoff RC] --launcher "$LAUNCHER"
 ```
 
 It runs `thermalization/production_check_NN` (NN = 02, 03, …) from `thermalized_directory`, with the same 10 ps production settings; `--damping-wolf` and `--cutoff` change the electrostatics for the check and therefore for the production input written from it (the cutoff must stay below half the current box). `final_decision.json` takes the new result as `production_check` and keeps the earlier ones under `earlier_production_checks`. If the check passes and `RUN/production_input/` does not exist, the production input is written. A check run with changed electrostatics tests the thermalized state under the new settings; its shifts against the thermalization window then include the effect of the change.
+
+`--extend PS` first continues the thermalization by PS ps (a multiple of 10) in further `stage_NN_extension` segments with the extension settings, starting from `thermalized_directory`. The trailing 20 ps window is screened again after each extension. If it still passes, the extended end becomes `thermalized_directory` and the check runs from there (its shifts are then against the new window); if it no longer passes, no check is run and `final_decision.json` records the failing window. Use it when the check suggests that slow quantities (structure, internal temperature) are still settling. The extension is recorded under `extensions_after_thermalization`.
 
 ### 7.3 Final decision
 

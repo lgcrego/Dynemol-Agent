@@ -60,6 +60,43 @@ class RerunTests(unittest.TestCase):
         self.assertEqual(r['last_directory'], str(self.stage))      # failed check: thermalized state
         self.assertEqual(len(r['earlier_production_checks']), 2)
 
+    def test_extend_then_check(self):
+        history = [dict(stage='stage_00_pilot', status='completed', directory=str(self.stage),
+                        dt_fs=.2, steps=100000, start_time_ps=0.)]
+        (self.th/'workflow_history.json').write_text(json.dumps(history))
+        segments = []
+        def segment(runner, name, regime, offset, rolling, extra_updates=None):
+            segments.append((name, offset, regime.duration_ps))
+            runner.previous = self.th/name
+            return dict(status=self.window_status, checks={}, details={}, statistics={})
+        self.window_status = 'passes_screening'
+        with self.fake_check('passes_screening'), \
+             patch.object(thermalization, '_seed_window'), \
+             patch.object(thermalization._Runner, 'segment', segment):
+            r = thermalization.run_production_check(self.th, extend_ps=20.)
+        self.assertEqual(segments, [('stage_01_extension', 60., 10.), ('stage_02_extension', 70., 10.)])
+        self.assertEqual(self.calls[0][:2], ('production_check_02', 80.))
+        self.assertEqual(r['thermalized_directory'], str(self.th/'stage_02_extension'))
+        self.assertEqual(r['extensions_after_thermalization'][0]['extend_ps'], 20.)
+
+    def test_extend_failing_window_runs_no_check(self):
+        history = [dict(stage='stage_00_pilot', status='completed', directory=str(self.stage),
+                        dt_fs=.2, steps=100000, start_time_ps=0.)]
+        (self.th/'workflow_history.json').write_text(json.dumps(history))
+        def segment(runner, name, regime, offset, rolling, extra_updates=None):
+            runner.previous = self.th/name
+            return dict(status='continue_relaxation', checks={'density': False}, details={}, statistics={})
+        with self.fake_check('passes_screening'), \
+             patch.object(thermalization, '_seed_window'), \
+             patch.object(thermalization._Runner, 'segment', segment):
+            r = thermalization.run_production_check(self.th, extend_ps=10.)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(r['decision']['action'], 'continue_relaxation')
+
+    def test_extend_must_be_whole_extensions(self):
+        with self.fake_check('passes_screening'), self.assertRaisesRegex(AgentError, 'whole number'):
+            thermalization.run_production_check(self.th, extend_ps=15.)
+
     def test_cutoff_must_fit_the_current_box(self):
         with self.fake_check('passes_screening'), self.assertRaisesRegex(AgentError, 'half the current box'):
             thermalization.run_production_check(self.th, updates=dict(cutoff_radius=11.5))

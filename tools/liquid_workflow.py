@@ -751,6 +751,9 @@ def main():
     q.add_argument('--launcher', default='~/bin/run-SN.sh')
     q.add_argument('--cutoff', type=float, help='cutoff_radius in A for the check and production')
     q.add_argument('--damping-wolf', type=float, help='damping_Wolf in 1/A for the check and production')
+    q.add_argument('--extend', type=float, default=0., metavar='PS',
+                   help='first continue the thermalization by PS ps (10 ps extensions), '
+                        'screen the window again, then check from the new end')
     r = subs.add_parser('run-all', help='prepare, relax, relax-internal-T and thermalize in one command')
     r.add_argument('--output', required=True, type=Path)
     r.add_argument('--launcher', default='~/bin/run-SN.sh')
@@ -883,7 +886,8 @@ def _dispatch(parser, a):
         from .production_input import write_production_input
         root = a.output.resolve(strict=True)
         result = run_production_check(root/'thermalization', launcher=a.launcher,
-                                      updates=dict(cutoff_radius=a.cutoff, damping_Wolf=a.damping_wolf))
+                                      updates=dict(cutoff_radius=a.cutoff, damping_Wolf=a.damping_wolf),
+                                      extend_ps=a.extend)
         if result['production_check']['status'] == 'passes_screening':
             _hand_off(root, write_production_input)
     elif a.phase == 'relax':
