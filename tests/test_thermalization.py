@@ -135,12 +135,33 @@ class ThermalizationTests(unittest.TestCase):
         self.assertIn('internal_temperature', r['decision']['reason'])
 
     def test_failed_check_keeps_thermalized_endpoint(self):
-        self.profile['production_check'] = lambda n: series(n, 310.)
+        # 20 ps at 300 K + 10 ps at 312 K: the 30 ps mean (304 K) is within 5 K, but the
+        # check's own mean is beyond the 10 K guard
+        self.profile['production_check'] = lambda n: series(n, 312.)
         r = self.go()
         self.assertEqual(r['production_check']['status'], 'continue_relaxation')
         self.assertIn('internal_temperature', r['production_check']['failing'])
-        self.assertAlmostEqual(r['production_check']['shifts']['temperature_internal_K']['delta'], 10.)
+        self.assertAlmostEqual(r['production_check']['shifts']['temperature_internal_K']['delta'], 12.)
         self.assertEqual(Path(r['last_directory']).name, 'stage_00_pilot')
+
+    def test_check_internal_T_judged_with_the_window(self):
+        # test54-like: window 300 K, check 293.5 K -> 30 ps mean 297.8 K passes
+        self.profile['production_check'] = lambda n: series(n, 293.5)
+        r = self.go()
+        self.assertEqual(r['production_check']['status'], 'passes_screening')
+        d = r['production_check']['assessment']['details']['internal_temperature']
+        self.assertAlmostEqual(d['mean']['value'], (20*300. + 10*293.5)/30, places=6)
+        self.assertEqual(d['mean']['span_ps'], 30.)
+        self.assertTrue(d['drift']['ok'])
+
+    def test_check_internal_T_drift_fails(self):
+        # a steady 12 K fall within the check fails the drift test, though the 30 ps mean passes
+        self.profile['production_check'] = lambda n: series(n, 294., start=306.)
+        r = self.go()
+        self.assertEqual(r['production_check']['status'], 'continue_relaxation')
+        d = r['production_check']['assessment']['details']['internal_temperature']
+        self.assertTrue(d['mean']['ok'])
+        self.assertFalse(d['drift']['ok'])
 
     def test_check_disabled(self):
         r = self.go(th.Settings(run_check=False))

@@ -381,7 +381,15 @@ Log and frame strides are 100 and 1,000 steps. After each pilot or extension, th
 
 The test assumes that block means are independent around the trend. Fluctuations slower than a block look like a trend inside a single window and are still reported as drift.
 
-**Internal temperature (molecular thermostat mode): consistency check, mean only.** The thermostat acts only on molecular centres of mass; the internal temperature follows through intramolecular–intermolecular energy exchange. In a finite system with slow exchange it wanders: flexible water (1,203 molecules) moved by ±5–8 K between 10–20 ps windows around a long-run mean near 300 K, at both 0.2 and 0.1 fs. Large offsets are removed beforehand by `relax-internal-T` (§6.1). The internal temperature therefore has no drift and no separate precision test; its window mean must satisfy |mean − target| ≤ max(5 K, 2 SE), with the widened tolerance capped at 10 K. SE is the larger of the block estimate and the estimate from the integrated autocorrelation time of the whole window (`acf_se`), so slow wander widens the tolerance only as far as the data show it. A real relaxation of the internal energy keeps the mean away from the target and still fails.
+**Internal temperature (molecular thermostat mode): consistency check, mean only.** The thermostat acts only on molecular centres of mass; the internal temperature follows through intramolecular–intermolecular energy exchange. In a finite system with slow exchange it wanders: flexible water (400 molecules) moved by ±5–8 K between 10–20 ps windows around a long-run mean near 300 K, at both 0.2 and 0.1 fs. Large offsets are removed beforehand by `relax-internal-T` (§6.1). The internal temperature therefore has no drift and no separate precision test; its window mean must satisfy |mean − target| ≤ max(5 K, 2 SE), with the widened tolerance capped at 10 K. SE is the larger of the block estimate and the estimate from the integrated autocorrelation time of the whole window (`acf_se`), so slow wander widens the tolerance only as far as the data show it. A real relaxation of the internal energy keeps the mean away from the target and still fails.
+
+*In the production check* the internal temperature is judged together with the thermalization window, because 10 ps is shorter than its slow swings (test54, water–acetonitrile: the first 10 ps check read 293.5 K against window means of 296–298 K). Three tests:
+
+- **mean:** the time-weighted mean of the window and the check (20 + 10 = 30 ps) within max(5 K, 2 SE of that mean), capped at 10 K;
+- **guard:** the check's own mean within 10 K of the target, so a real jump is not averaged away;
+- **drift:** the drift within the check against the 5 K internal-temperature drift limit, passing if within 2σ of its noise (as for the other drifts), so a steady loss or gain during the check fails.
+
+The console row shows the 30 ps mean and, after the result, the check's own mean; the figure's band is labelled accordingly. Thermalization windows (pilot and extensions) keep the mean-only rule.
 
 **Trial options (not yet defaults)** on `thermalize` and `run-all`:
 

@@ -101,7 +101,12 @@ def table(assessment, n_molecules):
         bad = [t for t, v in d.items() if not v['ok']]
         result = ('ok' + (' (drift within noise)' if d.get('drift', {}).get('by_noise') else '')
                   if not bad else 'FAIL: ' + ', '.join(bad))
-        out(f'    {label + " (" + unit + ")":<17}{num(s["mean"]/per):>10} {target:>11} {se2:>9}  '
+        mean_value = s['mean']/per
+        span = d.get('mean', {}).get('span_ps')
+        if span:                       # internal T in the production check: mean with the window
+            mean_value = d['mean']['value']
+            result += f'   ({span:g} ps mean; check alone {d["mean"]["check_mean"]:.1f})'
+        out(f'    {label + " (" + unit + ")":<17}{num(mean_value):>10} {target:>11} {se2:>9}  '
             f'{drift_txt:>9} {sig_txt:>9} {limit_txt:>7}   {result}')
 
 

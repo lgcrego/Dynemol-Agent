@@ -85,7 +85,9 @@ def plot_check(png, time_ps, values, assessment, *, reference=None, n_molecules,
         if check_key == 'internal_temperature' and mean_test:      # statistical tolerance, mean only
             low, high = target_temperature - mean_test['limit'], target_temperature + mean_test['limit']
             band_label = (f'target {target_temperature:g} ± {mean_test["limit"]:.3g} K '
-                          '(mean only; no drift test)')
+                          + (f'(for the {mean_test["span_ps"]:g} ps mean with the window, '
+                             f'{mean_test["value"]:.1f} K; drift tested)' if mean_test.get('span_ps')
+                             else '(mean only; no drift test)'))
 
         ax.axhspan(low, high, color='tab:green', alpha=.12, lw=0,
                    label=f'acceptance (for the mean and drift):\n{band_label}')

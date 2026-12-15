@@ -1,7 +1,7 @@
 # Test inventory
 
 All paths are under `tests/`. Unit tests are discovered automatically
-(`python3 -m unittest discover -s tests -p 'test*.py'`, 135 tests); the scripts in the
+(`python3 -m unittest discover -s tests -p 'test*.py'`, 137 tests); the scripts in the
 other groups are run explicitly. Dataset-dependent scripts need archived simulation data,
 and scientific validation needs the local Dynemol environment. Tests removed in the
 December 2026 cleanup (Kalman filter, adaptive and multiscale controllers, interventions,
@@ -24,7 +24,7 @@ replay) are available at the git tag `pre-cleanup`.
 | `test_relax_internal_T.py` | internal-temperature reset, warm start, wiring into `relax` |
 | `test_rolling_assessment.py` | trailing-window screening across segments |
 | `test_run_all.py` | `run-all` phase order, resume and stop behaviour |
-| `test_thermalization.py` | pilot, extensions, budget, production check |
+| `test_thermalization.py` | pilot, extensions, budget, production check (internal T judged with the window: 30 ps mean, jump guard, drift) |
 
 ## Standalone regression and diagnostic scripts
 

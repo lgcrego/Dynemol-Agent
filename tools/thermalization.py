@@ -200,6 +200,47 @@ class _Runner:
             raise
 
 
+def _internal_temperature_rule(check, thermalized, check_ps, criteria, target):
+    """Production-check rule for the internal temperature (molecular thermostat).
+
+    Internal motion is not thermostatted and its temperature swings slowly (tens of ps), so
+    a 10 ps mean alone is not representative. The check therefore tests
+      mean   the time-weighted mean of the thermalization window and the check
+             (e.g. 20 + 10 ps) within max(error, 2 SE of that mean), capped, and the
+             check's own mean within the cap (a guard against a real jump);
+      drift  the drift within the check, against the internal-temperature drift limit,
+             passing if within drift_significance x its noise (as for the other drifts).
+    Updates check['details'], check['checks'] and check['status'] in place.
+    """
+    d = check.get('details', {})
+    key = 'temperature_internal_K'
+    if 'internal_temperature' not in d or key not in thermalized.get('statistics', {}):
+        return
+    c = criteria
+    sc, sw = check['statistics'][key], thermalized['statistics'][key]
+    wc = check_ps
+    ww = thermalized.get('window', {}).get('available_ps') or thermalized.get('window', {}).get('requested_ps', 20.)
+    se = lambda s: max(s['block_se'], s.get('acf_se', 0.))
+    mean = (ww*sw['mean'] + wc*sc['mean'])/(ww + wc)
+    two_se = 2*math.hypot(ww*se(sw), wc*se(sc))/(ww + wc)
+    tolerance = max(c.internal_temperature_error_K, min(two_se, c.internal_temperature_tolerance_cap_K))
+    value, sigma, limit = sc['drift'], sc['drift_sigma'], c.internal_temperature_drift_K
+    within = abs(value) <= limit
+    by_noise = (not within and c.drift_significance > 0 and abs(value) <= c.drift_significance*sigma
+                and abs(value) <= c.drift_cap_factor*limit)
+    d['internal_temperature'] = dict(
+        mean=dict(value=mean, target=target, limit=tolerance, base_limit=c.internal_temperature_error_K,
+                  two_se=two_se, span_ps=ww+wc, window_mean=sw['mean'], check_mean=sc['mean'],
+                  check_limit=c.internal_temperature_tolerance_cap_K,
+                  ok=(abs(mean-target) <= tolerance and
+                      abs(sc['mean']-target) <= c.internal_temperature_tolerance_cap_K)),
+        drift=dict(value=value, sigma=sigma, limit=limit, cap=c.drift_cap_factor*limit,
+                   k=c.drift_significance, ok=within or by_noise, by_noise=by_noise))
+    check['checks']['internal_temperature'] = all(t['ok'] for t in d['internal_temperature'].values())
+    if check['checks'].get('adequate_duration'):
+        check['status'] = 'passes_screening' if all(check['checks'].values()) else 'continue_relaxation'
+
+
 def _production_check(runner, name, regime, offset, thermalized, extra_updates=None, criteria=Criteria()):
     """Run the check segment, compare it with the thermalization window, draw the figure."""
     from .check_plot import plot_check
@@ -208,6 +249,7 @@ def _production_check(runner, name, regime, offset, thermalized, extra_updates=N
     window = RollingAssessment(regime.duration_ps, criteria=criteria,
                                target_temperature=runner.T, target_pressure=runner.P)
     check = runner.segment(name, regime, offset, window, extra_updates)
+    _internal_temperature_rule(check, thermalized, regime.duration_ps, criteria, runner.T)
     end = offset + regime.duration_ps
     report.window(name, f'{offset:g}-{end:g} ps', f'{offset:g}-{end:g} ps', check, runner.n_molecules)
     shifts = {}
