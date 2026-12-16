@@ -5,6 +5,7 @@ import json
 
 import numpy as np
 from .analysis import analyze_files, read_series, THERMO, NUCLEAR, stage_thermal_series
+from .thermal import thermal_groups
 
 
 @dataclass(frozen=True)
@@ -266,7 +267,7 @@ class RollingAssessment:
             raise ValueError('Rolling assessment requires a validated stage')
         meta = thermal['metadata']
         molecular = (meta['thermostat_type'] == 'molecular' and
-                     meta['temperature_dof'] == 3*meta['active_molecules'] and
+                     meta['temperature_dof'] == 3*thermal_groups(meta) and
                      meta['atomic_dof'] > meta['temperature_dof'])
         # Atomic thermostat (e.g. forced by Dynemol's dissociative water): one temperature,
         # all atomic degrees of freedom thermostatted.

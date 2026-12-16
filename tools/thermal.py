@@ -20,6 +20,15 @@ class ThermalMetadata:
     atomic_dof: int
     active_atoms: int
     active_molecules: int
+    # Thermal groups of a molecular thermostat (Dynemol writes them since the DWFF mixtures):
+    # one per ordinary molecule plus one per atom of a DWFF molecule. None for older runs,
+    # where the groups are the molecules.
+    thermal_groups: int | None = None
+    dwff_atom_groups: int = 0
+
+    @property
+    def groups(self):
+        return thermal_groups(self)
 
     @property
     def internal_dof(self):
@@ -81,7 +90,9 @@ def read_thermal_metadata(workdir):
         temperature_dof=int(data["temperature_dof"]),
         atomic_dof=int(data["atomic_dof"]),
         active_atoms=int(data["active_atoms"]),
-        active_molecules=int(data["active_molecules"])
+        active_molecules=int(data["active_molecules"]),
+        thermal_groups=int(data["thermal_groups"]) if "thermal_groups" in data else None,
+        dwff_atom_groups=int(data.get("dwff_atom_groups", 0))
     )
 
     if metadata.thermostat_type not in ("atomic", "molecular"):
@@ -105,6 +116,13 @@ def read_thermal_metadata(workdir):
             raise ValueError("Inconsistent atomic degrees of freedom")
 
     return metadata
+
+
+def thermal_groups(metadata):
+    """Number of thermal groups of a molecular thermostat (metadata object or dict)."""
+    get = metadata.get if isinstance(metadata, dict) else lambda k, d=None: getattr(metadata, k, d)
+    groups = get("thermal_groups")
+    return int(groups) if groups is not None else int(get("active_molecules"))
 
 
 def calculate_kinetic_temperatures(

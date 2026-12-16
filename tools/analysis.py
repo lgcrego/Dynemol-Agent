@@ -185,7 +185,7 @@ def stage_thermal_series(workdir, data):
             metadata.atomic_dof != 3 * metadata.active_atoms):
         return unavailable('Active kinetic energy not verified (DYN-007); derived temperatures omitted')
     if (metadata.thermostat_type == 'molecular' and
-            metadata.temperature_dof != 3 * metadata.active_molecules):
+            metadata.temperature_dof != 3 * metadata.groups):
         return unavailable('Molecular temperature normalization not verified')
     derived = calculate_kinetic_temperatures(
         data['temperature_K'], data['kinetic_eV'], metadata,

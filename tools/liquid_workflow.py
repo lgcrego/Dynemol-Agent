@@ -390,8 +390,9 @@ def relax(root, launcher, warm_start=True, warm_start_seed=20261212):
         else:
             velocities, report = write_warm_start(root, out, float(m['temperature_K']), warm_start_seed)
         t = report['temperatures_K']
-        print(f"Warm start: COM {t['com_K']:.1f} K, internal {t['internal_K']:.1f} K "
-              f"({velocities})", flush=True)
+        internal = (f"internal {t['internal_K']:.1f} K" if t.get('internal_K') is not None
+                    else 'no internal motion (every thermal group is an atom)')
+        print(f"Warm start: COM {t['com_K']:.1f} K, {internal} ({velocities})", flush=True)
     # Same first four preliminary stages as Test 26, not a glycerol-specific fit.
     # stage_04 shortened from 20 to 5 ps (Test 43, rigid-molecule barostat): density,
     # COM temperature and pressure plateau within 2 ps; the remaining slow drift is the

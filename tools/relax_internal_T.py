@@ -16,6 +16,10 @@ Per-cycle metadata is written to sandbox.trunk/.
 
 Velocity file: one atom per line, three components, m/s, input.pdb order.
 Masses: g/mol from the NATOM section of each species' PSF.
+
+Thermal groups follow Dynemol's molecular thermostat: an ordinary molecule is one group
+(its centre of mass); every atom of a dissociative-water (DWFF, residue HOH) molecule is
+a group of its own, so it has no internal motion to reset.
 """
 from dataclasses import dataclass, asdict
 from pathlib import Path
@@ -35,6 +39,7 @@ from .analysis import summarize_stage
 from .thermal import read_thermal_metadata
 from .card_validation import validate_card
 from .workflow_history import save_history, update_stage, timestamp
+from .prepare_dynemol import DWFF_RESIDUE
 
 # Dynemol constants (constants_m.f): boltz [J/K], imol [kg per g/mol].
 BOLTZ = 1.3806488e-23
@@ -65,8 +70,13 @@ class InternalTSettings:
 @dataclass(frozen=True)
 class Topology:
     masses: np.ndarray        # g/mol, input.pdb order
-    molecule: np.ndarray      # molecule index of each atom
-    n_molecules: int
+    group: np.ndarray         # thermal-group index of each atom
+    n_groups: int             # molecules, with each DWFF atom counted as a group
+    n_molecules: int          # molecules (residues), as Dynemol's active_molecules
+
+    @property
+    def internal_dof(self):
+        return 3*len(self.masses) - 3*self.n_groups
 
 
 # ---------------------------------------------------------------- topology
@@ -115,8 +125,8 @@ def read_topology(workdir, psf_dir=None):
     card = _read_card(root/'card.inpt')
     n_species = int(card.get('n_of_species', '1'))
     atoms = _pdb_atoms(root/'input.pdb')
-    masses, molecule = [], []
-    cursor = mol = 0
+    masses, group = [], []
+    cursor = mol = groups = 0
     for s in range(1, n_species+1):
         key = f'species({s})%'
         residue = card[key+'residue'].strip()
@@ -134,11 +144,15 @@ def read_topology(workdir, psf_dir=None):
                 raise ValueError(f'input.pdb does not match species {residue} at atom {cursor+1}')
             if len({a[1:] for a in block}) != 1:
                 raise ValueError(f'Molecule {mol+1}: atoms do not share one residue number')
-            masses.extend(m); molecule.extend([mol]*len(m))
+            masses.extend(m)
+            if residue == DWFF_RESIDUE:          # DWFF: every atom is a thermal group
+                group.extend(range(groups, groups+len(m))); groups += len(m)
+            else:
+                group.extend([groups]*len(m)); groups += 1
             cursor += len(m); mol += 1
     if cursor != len(atoms):
         raise ValueError(f'Card species cover {cursor} atoms; input.pdb has {len(atoms)}')
-    return Topology(np.array(masses), np.array(molecule), mol)
+    return Topology(np.array(masses), np.array(group), groups, mol)
 
 
 # ---------------------------------------------------------------- velocities
@@ -160,40 +174,45 @@ def write_velocities(path, v):
 
 
 def _com_velocities(v, top):
+    """Centre-of-mass velocity and mass of every thermal group."""
     kg = top.masses*IMOL
-    M = np.bincount(top.molecule, weights=kg, minlength=top.n_molecules)
-    P = np.stack([np.bincount(top.molecule, weights=kg*v[:, k], minlength=top.n_molecules)
+    M = np.bincount(top.group, weights=kg, minlength=top.n_groups)
+    P = np.stack([np.bincount(top.group, weights=kg*v[:, k], minlength=top.n_groups)
                   for k in range(3)], axis=1)
     return P/M[:, None], M
 
 
 def temperatures(v, top):
-    """Molecular-thermostat convention: f_com = 3M, f_internal = 3N - 3M (all flexible)."""
+    """Molecular-thermostat convention: f_com = 3G, f_internal = 3N - 3G (G thermal groups).
+
+    internal_K is None when there is no internal motion (every group a single atom).
+    """
     kg = top.masses*IMOL
     vcm, M = _com_velocities(v, top)
     e_total = 0.5*np.sum(kg[:, None]*v*v)
     e_com = 0.5*np.sum(M[:, None]*vcm*vcm)
-    n, m = len(kg), top.n_molecules
-    return dict(com_K=2*e_com/(3*m*BOLTZ),
-                internal_K=2*(e_total-e_com)/((3*n-3*m)*BOLTZ),
+    n, g = len(kg), top.n_groups
+    return dict(com_K=2*e_com/(3*g*BOLTZ),
+                internal_K=(2*(e_total-e_com)/(top.internal_dof*BOLTZ) if top.internal_dof else None),
                 atomic_K=2*e_total/(3*n*BOLTZ))
 
 
 def warm_start(top, temperature_K, rng):
     """Initial velocities with both COM and internal motion at temperature_K.
 
-    Atomic Maxwell-Boltzmann draw, split into molecular COM and relative parts; the COM
-    part has the total momentum removed and is scaled to (3M-3) kB T / 2, the relative
-    part (per-molecule momentum removed) to (3N-3M) kB T / 2.
+    Atomic Maxwell-Boltzmann draw, split into thermal-group COM and relative parts; the
+    COM part has the total momentum removed and is scaled to (3G-3) kB T / 2, the relative
+    part (per-group momentum removed) to (3N-3G) kB T / 2 (absent when every group is an atom).
     """
     kg = top.masses*IMOL
     u = rng.standard_normal((len(kg), 3))*np.sqrt(BOLTZ*temperature_K/kg)[:, None]
     vcm, M = _com_velocities(u, top)
     vcm -= (M[:, None]*vcm).sum(axis=0)/M.sum()
-    vcm *= math.sqrt(0.5*(3*top.n_molecules-3)*BOLTZ*temperature_K/(0.5*np.sum(M[:, None]*vcm*vcm)))
-    rel = u - _com_velocities(u, top)[0][top.molecule]
-    rel *= math.sqrt(0.5*(3*len(kg)-3*top.n_molecules)*BOLTZ*temperature_K/(0.5*np.sum(kg[:, None]*rel*rel)))
-    return vcm[top.molecule] + rel
+    vcm *= math.sqrt(0.5*(3*top.n_groups-3)*BOLTZ*temperature_K/(0.5*np.sum(M[:, None]*vcm*vcm)))
+    rel = u - _com_velocities(u, top)[0][top.group]
+    if top.internal_dof:
+        rel *= math.sqrt(0.5*top.internal_dof*BOLTZ*temperature_K/(0.5*np.sum(kg[:, None]*rel*rel)))
+    return vcm[top.group] + rel
 
 
 def write_warm_start(root, output_dir, temperature_K, seed):
@@ -207,6 +226,7 @@ def write_warm_start(root, output_dir, temperature_K, seed):
     t = temperatures(v, top)
     report = dict(version=1, method='warm_start_maxwell_boltzmann', temperature_K=temperature_K,
                   seed=seed, temperatures_K=t, atoms=len(top.masses), molecules=top.n_molecules,
+                  thermal_groups=top.n_groups,
                   total_momentum_g_mol_m_s=(top.masses[:, None]*v).sum(axis=0).tolist(),
                   sha256=_sha256(path), created_at=timestamp())
     (out/'warm_start.json').write_text(json.dumps(report, indent=2, allow_nan=False)+'\n')
@@ -214,19 +234,22 @@ def write_warm_start(root, output_dir, temperature_K, seed):
 
 
 def reassign(v, top, temperature_K, rng):
-    """Keep molecular COM velocities; redraw relative motion at temperature_K exactly.
+    """Keep thermal-group COM velocities; redraw relative motion at temperature_K exactly.
 
-    The Gaussian draw has its per-molecule momentum removed, then is scaled so the
-    total internal kinetic energy equals (3N-3M) kB T / 2. Total momentum is unchanged.
+    The Gaussian draw has its per-group momentum removed, then is scaled so the total
+    internal kinetic energy equals (3N-3G) kB T / 2. Total momentum is unchanged; atoms
+    that are groups of their own (DWFF) keep their velocities.
     """
     kg = top.masses*IMOL
     vcm, _ = _com_velocities(v, top)
+    if not top.internal_dof:
+        raise ValueError('No internal motion to reassign: every thermal group is a single atom')
     u = rng.standard_normal(v.shape)*np.sqrt(BOLTZ*temperature_K/kg)[:, None]
     ucm, _ = _com_velocities(u, top)
-    u -= ucm[top.molecule]
-    target = 0.5*(3*len(kg)-3*top.n_molecules)*BOLTZ*temperature_K
+    u -= ucm[top.group]
+    target = 0.5*top.internal_dof*BOLTZ*temperature_K
     u *= math.sqrt(target/(0.5*np.sum(kg[:, None]*u*u)))
-    return vcm[top.molecule] + u
+    return vcm[top.group] + u
 
 
 def _sha256(path):
@@ -294,8 +317,11 @@ def _check_source(source, forcefield_names):
     top = read_topology(source)
     n = len(top.masses)
     if (meta.active_atoms != n or meta.atomic_dof != 3*n
-            or meta.active_molecules != top.n_molecules or meta.temperature_dof != 3*top.n_molecules):
-        raise ValueError('Thermal metadata does not describe a fully flexible system matching the topology')
+            or meta.active_molecules != top.n_molecules or meta.temperature_dof != 3*top.n_groups
+            or meta.groups != top.n_groups):
+        raise ValueError('Thermal metadata does not describe a fully flexible system matching the topology '
+                         f'(Dynemol: {meta.groups} thermal groups, {meta.temperature_dof} dof; '
+                         f'agent: {top.n_groups} groups, {top.n_molecules} molecules)')
     for name in forcefield_names:
         if Path(name).name != name or not (source/name).is_file():
             raise FileNotFoundError(source/name)
@@ -342,7 +368,7 @@ def run_relax_internal_T(source, output, forcefield_names, *, launcher='~/bin/ru
           f'T_internal = {endpoint["internal_K"]:.1f} K (instantaneous)', flush=True)
     config = dict(source=str(source), settings=asdict(settings), cycle_steps=steps, dt_fs=dt,
                   forcefield_names=list(names), source_endpoint_K=endpoint,
-                  atoms=len(top.masses), molecules=top.n_molecules)
+                  atoms=len(top.masses), molecules=top.n_molecules, thermal_groups=top.n_groups)
     if dry_run:
         with TemporaryDirectory(prefix='dynemol-relax-internal-T-preflight-') as tmp:
             path = Path(tmp)/'cycle_01'

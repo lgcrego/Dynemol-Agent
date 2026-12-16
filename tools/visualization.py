@@ -71,7 +71,7 @@ def collect_stages(workdir):
                 or count != metadata.active_atoms
                 or metadata.atomic_dof != 3 * metadata.active_atoms
                 or (metadata.thermostat_type == 'molecular' and
-                    metadata.temperature_dof != 3 * metadata.active_molecules)):
+                    metadata.temperature_dof != 3 * metadata.groups)):
                 warnings.warn(f'{relative}: thermal reconstruction not verified; omitted')
                 continue
             derived = calculate_kinetic_temperatures(data['temperature_K'], data['kinetic_eV'],

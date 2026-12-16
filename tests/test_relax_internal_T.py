@@ -40,7 +40,7 @@ class PhysicsTests(unittest.TestCase):
     def test_topology(self):
         self.assertEqual(self.top.n_molecules, 100)
         self.assertEqual(len(self.top.masses), 1200)
-        self.assertTrue(np.array_equal(np.bincount(self.top.molecule), np.full(100, 12)))
+        self.assertTrue(np.array_equal(np.bincount(self.top.group), np.full(100, 12)))
 
     def test_fixture_is_internally_hot(self):
         t = q.temperatures(self.v, self.top)
@@ -55,8 +55,8 @@ class PhysicsTests(unittest.TestCase):
         self.assertAlmostEqual(t['internal_K'], 300., places=9)
         self.assertAlmostEqual(t['com_K'], q.temperatures(self.v, self.top)['com_K'], places=9)
         # Relative motion is redrawn, not rescaled: no memory of the hot velocities.
-        rel_old = self.v - before[self.top.molecule]
-        rel_new = new - after[self.top.molecule]
+        rel_old = self.v - before[self.top.group]
+        rel_new = new - after[self.top.group]
         self.assertLess(abs(np.corrcoef(rel_old.ravel(), rel_new.ravel())[0, 1]), 0.1)
 
     def test_deterministic_seed(self):
