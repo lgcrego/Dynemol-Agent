@@ -294,6 +294,20 @@ The PDB keeps the PSF atom order and types and goes through the same checks as a
 
 The agent stops and asks for a PDB when the PSF has no bonds (e.g. dissociative water), when the bonds form more than one fragment, when a mass is not an element (united atoms, modified hydrogen masses), or when bond orders cannot be assigned or disagree with the net charge.
 
+### 5.6b Supplied system structure (`--structure`)
+
+When a complete starting structure already exists (for example a frame from an earlier Dynemol run, or a host–guest complex placed by hand in solvent), give it instead of components:
+
+```bash
+dynemol-agent run-all --dynemol-ff inpts --structure inpts/input.pdb \
+    [--dwff-type spc_like] [--cutoff RC --damping-wolf ALPHA] --output RUN --launcher "$LAUNCHER"
+```
+
+- The file needs a `CRYST1` record (rectangular box), PSF atom types in columns 13–16 and element symbols in 77–78. A molecule is a run of atoms with the same residue name and number; the species are the residue names in order of first appearance, and the molecules of each species must be consecutive (as Dynemol's card lists them).
+- Each species is checked on its first molecule exactly like a supplied single-molecule PDB (types, elements against PSF masses, parameter coverage, charge); every other molecule must repeat the same atom types and elements.
+- Nothing is packed: species, counts and box come from the file, `--density` is not used (the realized density is reported), and `--component` is optional (if given, it must match the file). The box must exceed twice the cutoff on every side.
+- The structure is rewritten in Dynemol's format as `RUN/input.pdb`; the overlap guard is 1.0 Å (an equilibrated liquid has hydrogen-bond contacts near 1.6 Å). `preparation.json` records the source file and its SHA-256, and `run-all` resumes only with the same file.
+
 ### 5.7 Dissociative water (Dynemol DWFF)
 
 Dynemol switches on its dissociative water force field for a species named `HOH`; the model is chosen by `use_DWFF_type` in the card (`DIFFUSE`, Mahadevan and Garofalini 2007; `SPC_like`, Wiedemair and Hofer 2017; `QMMM`). The agent therefore accepts the residue `HOH` only with `--dwff-type`, which writes that card line:

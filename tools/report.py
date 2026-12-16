@@ -142,8 +142,11 @@ def preparation(m, root):
     rows = [('species', ', '.join(f'{s["residue"]} x {s["count"]} ({s["atoms_per_molecule"]} atoms)'
                                   for s in species) + (f'; {m["center"]} fixed at the centre'
                                                        if m.get('center') else '')),
-            ('box', f'{m["box_A"][0]:.3f} A, density {m["realized_density_g_cm3"]:.4f} g/cm3 '
-                    f'(reference {m["reference_density_g_cm3"]:g})'),
+            ('box', (f'{m["box_A"][0]:.3f} A' if len(set(m['box_A'])) == 1
+                     else ' x '.join(f'{x:.3f}' for x in m['box_A']) + ' A')
+                    + f', density {m["realized_density_g_cm3"]:.4f} g/cm3 '
+                    + (f'(reference {m["reference_density_g_cm3"]:g})' if m.get('reference_density_g_cm3')
+                       else f'(from {short(m["structure_source"])})' if m.get('structure_source') else '')),
             ('net charge', f'{m["net_charge"]:+.1e} e'),
             ('closest contact', f'{d["minimum_distance"]:.2f} A ({"-".join(d["atom_types"])}, '
                                 f'molecules {d["residues"][0]} and {d["residues"][1]})'),

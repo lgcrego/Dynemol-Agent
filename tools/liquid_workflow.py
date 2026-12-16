@@ -188,7 +188,7 @@ def check_single_molecule_pdb(source, fix_missing_elements=None):
                          details=[f'residue {n} {r}' for n, r in residues[:5]]
                                  + (['...'] if len(residues) > 5 else []),
                          fix='give a PDB containing a single molecule.')
-    if not any(s[76:78].strip().upper() == 'H' for _, s in numbered):
+    if len(numbered) > 1 and not any(s[76:78].strip().upper() == 'H' for _, s in numbered):
         print(f'NOTE: {source} has no hydrogen atoms; this is correct only for molecules '
               'without hydrogens (e.g. CCl4). Hydrogens are never added here.', flush=True)
     return [s for _, s in numbered]
@@ -591,7 +591,12 @@ def run_all(root, *, launcher='~/bin/run-SN.sh', prepare_kwargs=None, internal_s
         elif _phase_state(root, phase) == 'done':
             if phase == 'prepare':
                 m = load_preparation(root)
-                if prepare_kwargs and 'components' in prepare_kwargs:
+                if prepare_kwargs and prepare_kwargs.get('structure') is not None:
+                    found = m.get('structure_sha256')
+                    if found != checksum(Path(prepare_kwargs['structure']).expanduser()):
+                        raise ValueError('Existing preparation was not made from this --structure file '
+                                         f'(recorded: {m.get("structure_source")})')
+                elif prepare_kwargs and 'components' in prepare_kwargs:
                     expected = dict(species=[[r, n] for r, _, n in prepare_kwargs['components']],
                                     reference_density_g_cm3=prepare_kwargs['density'])
                     found = dict(species=[[x['residue'], x['count']] for x in m.get('species', [])],
@@ -716,7 +721,7 @@ def main():
     p.add_argument('--output', required=True, type=Path)
     p.add_argument('--residue', help='Mode 1: residue name')
     p.add_argument('--count', type=int, default=100)
-    p.add_argument('--density', type=float, required=True, help='g/cm3; for Mode 2 the whole system')
+    p.add_argument('--density', type=float, help='g/cm3; for Mode 2 the whole system (not with --structure)')
     p.add_argument('--temperature', type=float, default=300.)
     p.add_argument('--pressure', type=float, default=1.)
     p.add_argument('--tolerance', type=float, default=2.)
@@ -789,6 +794,9 @@ def main():
                        help='Mode 2: species, optional single-molecule PDB with PSF atom types '
                             '(without it the molecule is built from RES.psf), count; repeat')
         q.add_argument('--center', metavar='RES', help='Mode 2: component (count 1) fixed at the box centre')
+        q.add_argument('--structure', type=Path, metavar='PDB',
+                       help='Mode 2: complete system PDB (with CRYST1) used as the initial structure; '
+                            'species, counts and box come from it, nothing is packed')
         q.add_argument('--dwff-type', choices=['diffuse', 'spc_like', 'qmmm'],
                        help="Mode 2: Dynemol's dissociative water model for the HOH component")
     for sub in subs.choices.values():
@@ -818,14 +826,21 @@ def trial_options(q):
 
 def _mode2_kwargs(parser, a, tolerance, seed):
     """Mode 2 arguments, or None for Mode 1; rejects mixed or incomplete options."""
-    if a.dynemol_ff is None and not a.component and a.center is None and a.dwff_type is None:
+    if (a.dynemol_ff is None and not a.component and a.center is None and a.dwff_type is None
+            and a.structure is None):
         return None
-    if a.dynemol_ff is None or not a.component or a.density is None:
-        parser.error('Mode 2 needs --dynemol-ff, at least one --component and --density')
+    if a.structure is not None:
+        if a.dynemol_ff is None:
+            parser.error('--structure needs --dynemol-ff')
+        if a.density is not None:
+            parser.error('--density does not apply to --structure (the box comes from its CRYST1)')
+    elif a.dynemol_ff is None or not a.component or a.density is None:
+        parser.error('Mode 2 needs --dynemol-ff, at least one --component and --density '
+                     '(or --dynemol-ff and --structure)')
     if a.molecule is not None or a.residue is not None or a.frcmod or a.formula:
         parser.error('--molecule/--residue/--frcmod/--formula belong to Mode 1, not --dynemol-ff')
     components = []
-    for values in a.component:
+    for values in a.component or []:
         if len(values) not in (2, 3):
             parser.error(f'--component {" ".join(values)}: give RES COUNT or RES PDB COUNT')
         res, count = values[0], values[-1]
@@ -836,7 +851,7 @@ def _mode2_kwargs(parser, a, tolerance, seed):
     return dict(components=components, forcefield_dir=a.dynemol_ff, density=a.density,
                 center=a.center, temperature=a.temperature, pressure=a.pressure,
                 tolerance=tolerance, seed=seed, cutoff=a.cutoff, damping=a.damping_wolf,
-                dwff_type=a.dwff_type)
+                dwff_type=a.dwff_type, structure=a.structure)
 
 
 def _dispatch(parser, a):
@@ -869,8 +884,9 @@ def _dispatch(parser, a):
             from .prepare_dynemol import prepare_dynemol
             prepare_dynemol(**kwargs, output=a.output)
             return
-        if a.molecule is None or a.residue is None:
-            parser.error('Mode 1 needs --molecule and --residue (or use --dynemol-ff and --component)')
+        if a.molecule is None or a.residue is None or a.density is None:
+            parser.error('Mode 1 needs --molecule, --residue and --density '
+                         '(or use --dynemol-ff with --component or --structure)')
         try:
             formula = parse_formula(a.formula)
         except ValueError as exc:

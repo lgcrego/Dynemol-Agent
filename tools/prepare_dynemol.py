@@ -254,14 +254,57 @@ MM_frame_step = 1000
 ''' + (f'use_DWFF_type = {dwff_type}\n' if dwff_type else ''))
 
 
-def validate_packed(path, templates, tolerance, box):
+def read_structure(path):
+    """A complete system PDB: box (CRYST1, right angles) and molecules in file order.
+
+    A molecule is a run of atoms with the same residue name and number. Species are the
+    residue names in order of first appearance; the molecules of a species must be
+    contiguous (Dynemol's card lists species as consecutive blocks).
+    """
+    from .liquid_workflow import atom_records
+    path = Path(path)
+    if not path.is_file():
+        raise AgentError('System structure file not found.', stage='input', where=path)
+    cryst = [l for l in path.read_text().splitlines() if l.startswith('CRYST1')]
+    if not cryst:
+        raise AgentError('The system structure has no CRYST1 record (box).', stage='input', where=path,
+                         fix='add the periodic box as a CRYST1 record.')
+    try:
+        box = tuple(float(cryst[0][6+9*i:15+9*i]) for i in range(3))
+        angles = tuple(float(cryst[0][33+7*i:40+7*i]) for i in range(3))
+    except ValueError:
+        raise AgentError('Unreadable CRYST1 record.', stage='input', where=path, details=[cryst[0]])
+    if any(not math.isfinite(x) or x <= 0 for x in box) or any(abs(a-90.) > 1e-3 for a in angles):
+        raise AgentError('The box must be rectangular with positive lengths.', stage='input', where=path,
+                         details=[cryst[0]])
+    molecules = []
+    for line in atom_records(path):
+        key = (line[17:20].strip(), line[22:26].strip())
+        if not molecules or molecules[-1][0] != key:
+            molecules.append((key, []))
+        molecules[-1][1].append(line)
+    if not molecules:
+        raise AgentError('The system structure has no atoms.', stage='input', where=path)
+    order, finished = [], set()
+    for (residue, _), _ in molecules:
+        if order and residue != order[-1]:
+            finished.add(order[-1])
+        if residue in finished:
+            raise AgentError(f'Residue {residue} appears in more than one block; the molecules of a '
+                             'species must be consecutive.', stage='input', where=path)
+        if not order or residue != order[-1]:
+            order.append(residue)
+    return box, [(key[0], lines) for key, lines in molecules], order
+
+
+def validate_packed(path, templates, tolerance, box, label='Packed structure'):
     """Species order, atom order/types, unique residues, finite coordinates, minimum distance."""
     from .liquid_workflow import atom_records
     from .pdb_utils import check_intermolecular_distances
     atoms = atom_records(path)
     expected = sum(len(t)*n for t, n, _ in templates)
     if len(atoms) != expected:
-        raise AgentError(f'Packmol wrote {len(atoms)} atoms; expected {expected}.', stage=STAGE, where=path)
+        raise AgentError(f'{label}: {len(atoms)} atoms; expected {expected}.', stage=STAGE, where=path)
     cursor, seen = 0, set()
     for template, count, residue in templates:
         wanted = [t[12:16].strip() for t in template]
@@ -270,29 +313,38 @@ def validate_packed(path, templates, tolerance, box):
             ids = {(a[17:20].strip(), int(a[22:26])) for a in group}
             number = next(iter(ids))[1]
             if len(ids) != 1 or next(iter(ids))[0] != residue or number in seen:
-                raise AgentError(f'Packed structure: wrong residue identity or numbering at atom {cursor+1}.',
+                raise AgentError(f'{label}: wrong residue identity or numbering at atom {cursor+1}.',
                                  stage=STAGE, where=path)
             seen.add(number)
             if [a[12:16].strip() for a in group] != wanted:
-                raise AgentError(f'Packed structure: atom order differs from the {residue} template '
+                raise AgentError(f'{label}: atom types differ from the {residue} template '
                                  f'at atom {cursor+1}.', stage=STAGE, where=path)
             for a in group:
                 if not all(math.isfinite(float(a[j:j+8])) for j in (30, 38, 46)):
-                    raise AgentError('Packed structure has a nonfinite coordinate.', stage=STAGE, where=path)
+                    raise AgentError(f'{label} has a nonfinite coordinate.', stage=STAGE, where=path)
             cursor += len(template)
     distances = check_intermolecular_distances(path, box, periodic=True)
     if distances['minimum_distance'] < tolerance - 0.004:
-        raise AgentError(f'Packed minimum intermolecular distance {distances["minimum_distance"]:.3f} A '
+        raise AgentError(f'{label}: minimum intermolecular distance {distances["minimum_distance"]:.3f} A '
                          f'is below the tolerance {tolerance} A.', stage=STAGE, where=path)
     return distances
 
 
 # ---------------------------------------------------------------- preparation
 
-def prepare_dynemol(components, forcefield_dir, output, *, density, center=None, temperature=300.,
+STRUCTURE_TOLERANCE = 1.0      # A; overlap guard for a supplied system structure
+
+
+def prepare_dynemol(components, forcefield_dir, output, *, density=None, center=None, temperature=300.,
                     pressure=1., tolerance=2., seed=12345, cutoff=10.0, damping=0.25,
-                    dwff_type=None):
-    """components: [(RES, pdb, count)]; returns the manifest."""
+                    dwff_type=None, structure=None):
+    """components: [(RES, pdb, count)]; returns the manifest.
+
+    With `structure` (a complete system PDB with CRYST1) no box is packed: the species,
+    counts and box come from the file, each species is checked on its first molecule
+    and every molecule must repeat its atom types and elements. `components`, if given,
+    must agree with the file; `density` is not used.
+    """
     from .liquid_workflow import checksum, check_electrostatics
     from .packmol import generate_structure
     from .pdb_utils import convert_to_dynemol
@@ -303,6 +355,19 @@ def prepare_dynemol(components, forcefield_dir, output, *, density, center=None,
     if root.exists():
         raise AgentError('The output directory already exists; preparation never overwrites a run.',
                          stage='input', where=root, fix=f'remove it (rm -rf {root}) or choose another --output.')
+    molecules = None
+    if structure is not None:
+        structure = Path(structure).expanduser().resolve()
+        box, molecules, order = read_structure(structure)
+        counts = {r: sum(1 for res, _ in molecules if res == r) for r in order}
+        found = [(r, counts[r]) for r in order]
+        if components and [(r, n) for r, _, n in components] != found:
+            raise AgentError('--component does not match the structure file.', stage='input', where=structure,
+                             details=[f'structure: {" ".join(f"{r} {n}" for r, n in found)}',
+                                      f'given:     {" ".join(f"{r} {n}" for r, _, n in components)}'],
+                             fix='leave out --component (the species come from the file) or correct it.')
+        components = [(r, None, counts[r]) for r in order]
+        density = None
     if not components:
         raise AgentError('No components given.', stage='input',
                          fix='give --component RES [PDB] COUNT.')
@@ -329,6 +394,8 @@ def prepare_dynemol(components, forcefield_dir, output, *, density, center=None,
             raise AgentError(f'{r}: count must be between 1 and 9999 (got {n}).', stage='input')
         if pdb is not None and not Path(pdb).is_file():
             raise AgentError(f'{r}: structure file not found.', stage='input', where=pdb)
+    if center is not None and structure is not None:
+        raise AgentError('--center does not apply to a supplied structure (nothing is packed).', stage='input')
     if center is not None and dict((r, n) for r, _, n in components).get(center) != 1:
         raise AgentError(f'--center {center} must name a component with count 1.', stage='input')
     if sum(n for _, _, n in components) < 2:
@@ -337,9 +404,11 @@ def prepare_dynemol(components, forcefield_dir, output, *, density, center=None,
         if not (ff/name).is_file():
             raise AgentError(f'{name} is missing from the force-field directory.', stage='input', where=ff,
                              fix='the directory must hold input.prm and one RES.psf per component.')
-    if not (math.isfinite(density) and density > 0 and math.isfinite(temperature) and temperature > 0
+    if structure is None and (density is None or not (math.isfinite(density) and density > 0)):
+        raise AgentError('Give the density (g/cm3) for the box, or a complete --structure.', stage='input')
+    if not (math.isfinite(temperature) and temperature > 0
             and math.isfinite(pressure) and math.isfinite(tolerance) and tolerance > 0):
-        raise AgentError('Density, temperature and tolerance must be positive numbers.', stage='input')
+        raise AgentError('Temperature and tolerance must be positive numbers.', stage='input')
     check_electrostatics(cutoff, damping)
 
     prm = read_prm(ff/'input.prm')
@@ -347,7 +416,10 @@ def prepare_dynemol(components, forcefield_dir, output, *, density, center=None,
     scratch = TemporaryDirectory(prefix='dynemol-agent-')
     for r, pdb, n in components:
         psf = read_psf(ff/f'{r}.psf')
-        if pdb is None:
+        if molecules is not None:              # first molecule of the species in the structure
+            pdb = Path(scratch.name)/f'{r}.pdb'
+            pdb.write_text('\n'.join(next(lines for res, lines in molecules if res == r)) + '\nEND\n')
+        elif pdb is None:
             from .psf_geometry import build_geometry
             pdb = Path(scratch.name)/f'{r}.pdb'
             built[r] = build_geometry(r, psf, pdb, seed=seed)
@@ -358,16 +430,33 @@ def prepare_dynemol(components, forcefield_dir, output, *, density, center=None,
         total_mass += n*mass
         total_charge += n*charge
         charges[r] = charge
+    scratch.cleanup()
     if abs(total_charge) > 1e-3:
         raise AgentError(f'The system has net charge {total_charge:+.4f} e; Wolf electrostatics needs a '
                          'neutral system.', stage=STAGE,
                          details=[f'{r}: {q:+.6f} e per molecule' for r, q in charges.items()])
-    side = round((total_mass*1e24/(density*NA))**(1/3), 3)
-    if not 2*cutoff < side < 100.0:
-        raise AgentError(f'The box would be {side:.2f} A; it must be between {2*cutoff:g} and 100 A '
-                         f'(the {cutoff:g} A cutoff must stay below half the box).', stage='box',
-                         fix='change the number of molecules, or use a shorter --cutoff.')
-    box = (side,)*3
+    if molecules is not None:
+        templates = {r: tpl for r, _, tpl, _ in species}
+        for i, (r, lines) in enumerate(molecules, 1):
+            want = [(t[12:16].strip(), t[76:78].strip().upper()) for t in templates[r]]
+            got = [(l[12:16].strip(), l[76:78].strip().upper()) for l in lines]
+            if got != want:
+                raise AgentError(f'Molecule {i} ({r}) differs from the first {r} in atom types or elements.',
+                                 stage=STAGE, where=structure,
+                                 details=[f'first {r}: {" ".join(t for t, _ in want)}',
+                                          f'molecule {i}: {" ".join(t for t, _ in got)}'])
+        if not 2*cutoff < min(box) < 100.0:
+            raise AgentError(f'The box is {" x ".join(f"{x:.3f}" for x in box)} A; every side must be '
+                             f'between {2*cutoff:g} and 100 A (the {cutoff:g} A cutoff must stay below '
+                             'half the box).', stage='box', where=structure, fix='use a shorter --cutoff.')
+        side = None
+    else:
+        side = round((total_mass*1e24/(density*NA))**(1/3), 3)
+        if not 2*cutoff < side < 100.0:
+            raise AgentError(f'The box would be {side:.2f} A; it must be between {2*cutoff:g} and 100 A '
+                             f'(the {cutoff:g} A cutoff must stay below half the box).', stage='box',
+                             fix='change the number of molecules, or use a shorter --cutoff.')
+        box = (side,)*3
 
     root.mkdir(parents=True)
     (root/'forcefield').mkdir()
@@ -379,12 +468,18 @@ def prepare_dynemol(components, forcefield_dir, output, *, density, center=None,
     for r, n, template, _ in species:
         paths[r] = root/'templates'/f'{r}.pdb'
         paths[r].write_text('\n'.join(template) + '\nEND\n')
-    packed = generate_structure({paths[r]: n for r, n, _, _ in species}, box, root/'packing',
-                                tolerance=tolerance, seed=seed, periodic=True,
-                                centered=[paths[center]] if center else ())
     mapping = {t[12:16].strip(): t[76:78].strip() for _, _, tpl, _ in species for t in tpl}
-    structure = convert_to_dynemol(packed, box, mapping, root/'input.pdb')
-    distances = validate_packed(structure, [(tpl, n, r) for r, n, tpl, _ in species], tolerance, box)
+    source_structure = structure
+    if source_structure is None:
+        packed = generate_structure({paths[r]: n for r, n, _, _ in species}, box, root/'packing',
+                                    tolerance=tolerance, seed=seed, periodic=True,
+                                    centered=[paths[center]] if center else ())
+        structure = convert_to_dynemol(packed, box, mapping, root/'input.pdb')
+        distances = validate_packed(structure, [(tpl, n, r) for r, n, tpl, _ in species], tolerance, box)
+    else:
+        structure = convert_to_dynemol(source_structure, box, mapping, root/'input.pdb')
+        distances = validate_packed(structure, [(tpl, n, r) for r, n, tpl, _ in species],
+                                    STRUCTURE_TOLERANCE, box, label='Supplied structure')
     card = root/'card.inpt'
     write_card(card, [(r, n, len(tpl)) for r, n, tpl, _ in species], temperature, pressure,
                cutoff, damping, dwff_type)
@@ -397,14 +492,18 @@ def prepare_dynemol(components, forcefield_dir, output, *, density, center=None,
         species=[dict(residue=r, count=n, atoms_per_molecule=len(tpl), mass_g_mol=m,
                       net_charge=charges[r],
                       **({'source': built[r]['source'], 'geometry': built[r]} if r in built
+                         else {'source': f'first {r} in {source_structure}'} if source_structure
                          else {'source': str(Path(pdb).resolve())}))
                  for (r, n, tpl, m), (_, pdb, _) in zip(species, components)],
         center=center, forcefield_files=ff_files, total_mass_g_mol=total_mass, net_charge=total_charge,
-        reference_density_g_cm3=density, box_A=box,
-        realized_density_g_cm3=total_mass*1e24/(NA*side**3),
+        reference_density_g_cm3=density, box_A=list(box),
+        realized_density_g_cm3=total_mass*1e24/(NA*box[0]*box[1]*box[2]),
+        structure_source=str(source_structure) if source_structure else None,
+        structure_sha256=checksum(source_structure) if source_structure else None,
         temperature_K=temperature, pressure_atm=pressure, cutoff_radius_A=cutoff,
-        damping_wolf_per_A=damping, dwff_type=dwff_type, packing_tolerance_A=tolerance,
-        packing_seed=seed, distances=distances, card_warnings=list(result.warnings),
+        damping_wolf_per_A=damping, dwff_type=dwff_type,
+        packing_tolerance_A=STRUCTURE_TOLERANCE if source_structure else tolerance,
+        packing_seed=None if source_structure else seed, distances=distances, card_warnings=list(result.warnings),
         files={str(p.relative_to(root)): checksum(p) for p in files})
     if len(species) == 1:
         manifest.update(residue=species[0][0], count=species[0][1])
