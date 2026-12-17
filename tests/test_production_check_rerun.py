@@ -1,4 +1,4 @@
-"""Repeated production check (tools.thermalization.run_production_check) and its figure."""
+"""Repeated production check (dynemol_agent.thermalization.run_production_check) and its figure."""
 import json
 from pathlib import Path
 import shutil
@@ -8,10 +8,10 @@ from unittest.mock import patch
 
 import numpy as np
 
-from tools import thermalization
-from tools.check_plot import plot_check
-from tools.equilibration import Criteria, block_statistics
-from tools.errors import AgentError
+from dynemol_agent import thermalization
+from dynemol_agent.check_plot import plot_check
+from dynemol_agent.equilibration import Criteria, block_statistics
+from dynemol_agent.errors import AgentError
 
 FIXTURE = Path(__file__).parent/'fixtures/clb_relax_internal_T'
 

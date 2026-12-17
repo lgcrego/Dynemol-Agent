@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 import json
-from tools.ambertools import normalize_mol2_charges, parameterize_molecule
+from dynemol_agent.ambertools import normalize_mol2_charges, parameterize_molecule
 
 
 def mol2(charges):
@@ -68,7 +68,7 @@ class ChargeTests(unittest.TestCase):
             else:
                 self.assertIn('0.000000000000', (workdir/'DMS.mol2').read_text())
                 (workdir/'DMS.frcmod').write_text('MASS\n')
-        with patch('tools.ambertools.run_command', side_effect=fake):
+        with patch('dynemol_agent.ambertools.run_command', side_effect=fake):
             a,b=parameterize_molecule(pdb,'DMS',self.root/'amber')
         self.assertTrue(a.exists() and b.exists())
         self.assertEqual(json.loads((a.parent/'charge_normalization.json').read_text())['action'],'normalized')

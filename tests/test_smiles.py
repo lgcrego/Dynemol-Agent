@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from tools.errors import AgentError
+from dynemol_agent.errors import AgentError
 
 HAVE_RDKIT = importlib.util.find_spec('rdkit') is not None
 
@@ -13,8 +13,8 @@ HAVE_RDKIT = importlib.util.find_spec('rdkit') is not None
 @unittest.skipUnless(HAVE_RDKIT, 'RDKit not installed')
 class Smiles(unittest.TestCase):
     def test_glycerol_structure(self):
-        from tools.liquid_workflow import atom_records, check_single_molecule_pdb
-        from tools.smiles_to_pdb import smiles_to_structure
+        from dynemol_agent.liquid_workflow import atom_records, check_single_molecule_pdb
+        from dynemol_agent.smiles_to_pdb import smiles_to_structure
         with TemporaryDirectory() as tmp:
             info = smiles_to_structure('OCC(O)CO', 'GOL', Path(tmp), seed=7)
             atoms = atom_records(info['pdb'])
@@ -24,7 +24,7 @@ class Smiles(unittest.TestCase):
             check_single_molecule_pdb(info['pdb'])
 
     def test_canonical_and_refusals(self):
-        from tools.smiles_to_pdb import canonical_smiles, smiles_to_structure
+        from dynemol_agent.smiles_to_pdb import canonical_smiles, smiles_to_structure
         self.assertEqual(canonical_smiles('C(C#N)'), canonical_smiles('CC#N'))
         with self.assertRaisesRegex(AgentError, 'cannot read'):
             canonical_smiles('C1CC')

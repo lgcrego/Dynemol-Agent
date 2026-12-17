@@ -1,6 +1,6 @@
 """Analyze a real Dynemol run from the project root."""
 import argparse
-from tools.analysis import analyze_run
+from dynemol_agent.analysis import analyze_run
 
 
 def main():

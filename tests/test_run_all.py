@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from tools import liquid_workflow as lw
+from dynemol_agent import liquid_workflow as lw
 
 
 class RunAllTests(unittest.TestCase):
@@ -53,11 +53,11 @@ class RunAllTests(unittest.TestCase):
              patch.object(lw, 'relax_internal_t', side_effect=self.internal), \
              patch.object(lw, 'thermalize', side_effect=self.thermalize), \
              patch.object(lw, 'load_preparation', side_effect=lambda r: self.manifest), \
-             patch('tools.smiles_to_pdb.canonical_smiles', side_effect=lambda smi: smi):
+             patch('dynemol_agent.smiles_to_pdb.canonical_smiles', side_effect=lambda smi: smi):
             return lw.run_all(self.root, **{'launcher': self.launcher, **kw})
 
     def test_missing_launcher_fails_before_any_work(self):
-        from tools.errors import AgentError
+        from dynemol_agent.errors import AgentError
         with patch.dict('os.environ', {}, clear=True), self.assertRaisesRegex(AgentError, 'launcher'):
             self.run_pipeline(prepare_kwargs=self.kwargs, launcher=None)
         self.assertEqual(self.calls, [])

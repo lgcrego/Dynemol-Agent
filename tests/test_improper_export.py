@@ -87,7 +87,7 @@ def load_converter_with_double(structure):
     pmd.load_file = lambda *args, **kwargs: structure
     pmd.topologyobjects = NS(DihedralTypeList=DihedralTypeList)
     pmd.periodic_table = NS(Element={1:'H',6:'C',17:'Cl'})
-    spec = importlib.util.spec_from_file_location('_improper_export_under_test', ROOT/'tools/dynemol_ff.py')
+    spec = importlib.util.spec_from_file_location('_improper_export_under_test', ROOT/'dynemol_agent/dynemol_ff.py')
     module = importlib.util.module_from_spec(spec)
     with patch.dict(sys.modules, {'parmed':pmd}):
         spec.loader.exec_module(module)
@@ -229,7 +229,7 @@ class ImproperExportTests(unittest.TestCase):
             import parmed
         except ImportError:
             self.skipTest('ParmEd not installed')
-        spec=importlib.util.spec_from_file_location('_actual_clb_export',ROOT/'tools/dynemol_ff.py')
+        spec=importlib.util.spec_from_file_location('_actual_clb_export',ROOT/'dynemol_agent/dynemol_ff.py')
         mod=importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
         psf,prm,_=mod.export_dynemol(TOP,XYZ,self.out)
         self.check_clb(psf,prm)

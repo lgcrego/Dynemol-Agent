@@ -1,0 +1,53 @@
+! heptazine (GAFF) in flexible TIP3P water
+FF-sets
+! comb-rule       SCNB       SCEE
+      2           2.0        1.2
+
+ATOMS
+MASS    03 CP      12.01000
+MASS    03 CA      12.01000
+MASS    03 H5       1.00800
+MASS    01 NA      14.01000
+MASS    06 NB      14.01000
+MASS   571 OW      16.00000
+MASS  1142 HW       1.00800
+
+BONDS
+!atom type     Kb (kcal/mol/A2)   b0 (A)
+CA     NB      386.49    1.3392
+CP     NB      388.52    1.3377
+NA     CP      296.53    1.4172
+CA     H5      357.59    1.0880
+OW     HW      450.00     0.9572      flexible TIP3P
+
+ANGLES
+!atom types       Ktheta (kcal/mol/rad2)   theta0 (deg)
+NA     CP     NB      74.32     114.96     *
+NB     CA     H5      50.16     115.79     *
+NB     CA     NB      72.76     127.30     *
+NB     CP     NB      73.26     125.84     *
+CP     NB     CA      82.90     118.09     *
+CP     NA     CP      78.32     118.01     *
+HW     OW     HW      55.00     104.52     *           flexible TIP3P
+
+DIHEDRALS
+X      CP     NA     X           2.3250  2     180.00   *   ! borrowed from  x-cc-na-x
+X      CA     NB     X           4.8000  2     180.00   *
+X      CP     NB     X           4.8000  2     180.00   *   ! borrowed from  x-ca-nb-x
+
+IMPROPERS
+NB     NB     CA     H5          1.1000  2   180.00
+CP     CP     NA     CP          1.1000  2   180.00
+NB     NB     CP     NA          1.1000  2   180.00
+
+NONBONDED
+!atom     type      epsilon        Rmin/2       eps,1-4       Rmin/2,1-4
+CA         LJ     0.086000       1.908000     0.043000       1.908000
+CP         LJ     0.086000       1.908000     0.043000       1.908000
+H5         LJ     0.015000       1.359000     0.007550       1.359000
+NA         LJ     0.170000       1.824000     0.085000       1.824000
+NB         LJ     0.170000       1.824000     0.085000       1.824000
+OW         LJ     0.152100       1.768200     0.076050       1.768200
+HW         LJ     0.046000       0.224500     0.023000       0.224500
+
+SPECIALPAIRS

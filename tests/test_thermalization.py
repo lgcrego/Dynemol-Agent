@@ -1,4 +1,4 @@
-"""tools.thermalization: pilot, extensions, budget and production check (engine mocked)."""
+"""dynemol_agent.thermalization: pilot, extensions, budget and production check (engine mocked)."""
 import json
 import shutil
 from pathlib import Path
@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from tools import thermalization as th
+from dynemol_agent import thermalization as th
 
 FIXTURE = Path(__file__).parent/'fixtures/clb_relax_internal_T'
 META = dict(thermostat_algorithm='Berendsen', thermostat_type='molecular', temperature_dof=300,
@@ -88,7 +88,7 @@ class ThermalizationTests(unittest.TestCase):
         self.assertTrue(any(h.get('reused') for h in hist if h['stage'] == 'stage_00_pilot'))
 
     def test_resume_refuses_other_settings(self):
-        from tools.errors import AgentError
+        from dynemol_agent.errors import AgentError
         with patch.object(th.RollingAssessment, 'append', side_effect=ValueError('x')), \
                 self.assertRaises(ValueError):
             self.go()
@@ -187,7 +187,7 @@ class ThermalizationTests(unittest.TestCase):
 
 
     def test_trial_extension_settings_keep_the_sampling_grid(self):
-        from tools.liquid_workflow import thermalization_settings
+        from dynemol_agent.liquid_workflow import thermalization_settings
         self.profile['stage_00_pilot'] = lambda n: series(n, 300., start=280.)
         r = self.go(thermalization_settings(True, extension_dt=.1, extension_tau_p=.1, drift_significance=2.))
         self.assertEqual(r['decision']['action'], 'passes_screening')
@@ -203,7 +203,7 @@ class DriftTestTests(unittest.TestCase):
         return dict(mean=mean, block_se=.5, drift=drift, drift_sigma=sigma, block_ps=2.)
 
     def check(self, k, drift, sigma):
-        from tools.equilibration import Criteria, _physical_checks
+        from dynemol_agent.equilibration import Criteria, _physical_checks
         c = Criteria(drift_significance=k)
         T = self.stats(drift, sigma)
         data = dict(temperature_K=T, temperature_internal_K=self.stats(0, 1.), pressure_atm=self.stats(0, .01, 1.),
@@ -219,7 +219,7 @@ class DriftTestTests(unittest.TestCase):
         self.assertTrue(self.check(2., 4.0, .1))            # under the limit always passes
 
     def test_drift_sigma(self):
-        from tools.equilibration import Criteria, block_statistics
+        from dynemol_agent.equilibration import Criteria, block_statistics
         rng = np.random.default_rng(3)
         t = np.arange(1000)*.01
         s = block_statistics(t, rng.normal(0, 1, 1000), Criteria(tail_fraction=1.))
@@ -232,7 +232,7 @@ class DriftTestTests(unittest.TestCase):
 
 class InternalTemperatureTests(unittest.TestCase):
     def details(self, mean, block_se, acf_se=0.):
-        from tools.equilibration import Criteria, criterion_details
+        from dynemol_agent.equilibration import Criteria, criterion_details
         s = lambda m, se=.1: dict(mean=m, block_se=se, acf_se=0., drift=40., drift_sigma=.1, block_ps=2.)
         data = dict(temperature_K=s(300.), temperature_internal_K=dict(s(mean, block_se), acf_se=acf_se),
                     pressure_atm=s(1.), density_g_cm3=s(1.), potential_eV=s(-100.))
@@ -251,7 +251,7 @@ class InternalTemperatureTests(unittest.TestCase):
         self.assertFalse(capped['ok'])
 
     def test_autocorrelation_se(self):
-        from tools.equilibration import autocorrelation_se
+        from dynemol_agent.equilibration import autocorrelation_se
         rng = np.random.default_rng(5)
         white = rng.normal(0, 1, 4000)
         self.assertAlmostEqual(autocorrelation_se(white), 1/np.sqrt(4000), delta=.2/np.sqrt(4000))

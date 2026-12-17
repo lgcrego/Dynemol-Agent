@@ -1,7 +1,7 @@
 """Rolling screening regressions (trailing window across continuation segments)."""
 import unittest
 import numpy as np
-from tools.equilibration import RollingAssessment
+from dynemol_agent.equilibration import RollingAssessment
 
 
 def synthetic():

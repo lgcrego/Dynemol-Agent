@@ -4,7 +4,7 @@ Inputs
     forcefield directory   input.prm and one RES.psf per species (Dynemol GAFF/NAMD format)
     components             (RES, single-molecule PDB or None, count); the PDB atom types
                            (columns 13-16) must equal the PSF atom types, in order. Without
-                           a PDB the molecule is built from its PSF (tools.psf_geometry).
+                           a PDB the molecule is built from its PSF (dynemol_agent.psf_geometry).
     center                 optional residue (count 1) fixed at the box centre, e.g. a solute
 
 No parameter is generated or changed. The agent checks that the inputs agree with each

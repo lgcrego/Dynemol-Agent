@@ -1,12 +1,12 @@
-"""tools.production_input: hand-off written only after a passed production check."""
+"""dynemol_agent.production_input: hand-off written only after a passed production check."""
 import json
 from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
 import unittest
 
-from tools.errors import AgentError
-from tools.production_input import write_production_input
+from dynemol_agent.errors import AgentError
+from dynemol_agent.production_input import write_production_input
 
 FIXTURE = Path(__file__).parent/'fixtures/clb_relax_internal_T'
 STATS = {'temperature_internal_K': dict(mean=300.4, block_se=.6, drift=.1)}
@@ -102,7 +102,7 @@ class ProductionInputTests(unittest.TestCase):
     def test_thermalize_withholds_hand_off_without_failing(self):
         from unittest.mock import patch
         import io, contextlib
-        from tools import liquid_workflow as lw, thermalization, production_input
+        from dynemol_agent import liquid_workflow as lw, thermalization, production_input
         self.decide('passes_screening', 'continue_relaxation')
         buf = io.StringIO()
         with patch.object(lw, 'load_preparation', return_value=dict(residue='CLB')), \

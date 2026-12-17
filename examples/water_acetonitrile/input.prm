@@ -1,0 +1,41 @@
+! flexible TIP3P water + six-site acetonitrile (Nikitin & Lyubartsev 2007)
+FF-sets
+! comb-rule       SCNB       SCEE
+      2           2.0        1.2
+
+ATOMS
+MASS  00 YN      14.01000
+MASS  00 YC      12.01000
+MASS  00 CT      12.01000
+MASS  00 HY       1.00800
+MASS  00 OW      16.00000
+MASS  00 HW       1.00800
+
+BONDS
+!atom type     Kb (kcal/mol/A2)   b0 (A)
+CT     YC      400.00     1.4580
+YC     YN      600.00     1.1570
+CT     HY      340.00     1.0900
+OW     HW      450.00     0.9572      flexible TIP3P
+
+ANGLES
+!atom types       Ktheta (kcal/mol/rad2)   theta0 (deg)
+CT  YC  YN    80.00   180.00     *
+HY  CT  YC    35.00   110.00     *
+HY  CT  HY    35.00   109.50     *
+HW  OW  HW    55.00   104.52     *           flexible TIP3P
+
+DIHEDRALS
+
+IMPROPERS
+
+NONBONDED
+!atom     type      epsilon        Rmin/2       eps,1-4       Rmin/2,1-4
+YN         LJ     0.133100       1.690000     0.066550       1.690000
+YC         LJ     0.134100       1.990000     0.067050       1.990000
+CT         LJ     0.109400       1.908000     0.054700       1.908000
+HY         LJ     0.015700       1.487000     0.007850       1.487000
+OW         LJ     0.152100       1.768200     0.076050       1.768200
+HW         LJ     0.046000       0.224500     0.023000       0.224500
+
+SPECIALPAIRS

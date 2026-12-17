@@ -4,10 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dynemol-agent"
-version = "0.2.0"
-description = "Preparation, relaxation and thermalization of molecular liquids for the Dynemol MD engine"
+version = "0.3.0"
+description = "Autonomous preparation, relaxation and thermalization of liquids and solutions for the Dynemol MD engine"
 readme = "README.md"
 requires-python = ">=3.11"
+license = { file = "LICENSE" }
+authors = [{ name = "Luis G. C. Rego" }]
 # Lower bounds only; requirements.txt records the exact versions verified in development.
 dependencies = [
     "numpy>=2.0",
@@ -17,9 +19,13 @@ dependencies = [
     "rdkit>=2023.9",        # molecular structures from SMILES (primary preparation route)
 ]
 
+[project.urls]
+Repository = "https://github.com/lgcrego/Dynemol-Agent"
+Dynemol = "https://github.com/lgcrego/dynemol"
+
 [project.scripts]
-dynemol-agent = "tools.liquid_workflow:main"        # prepare, relax, relax-internal-T, thermalize, run-all
-dynemol-agent-plot = "tools.visualization:main"
+dynemol-agent = "dynemol_agent.liquid_workflow:main"        # check-env, prepare, relax, ..., run-all
+dynemol-agent-plot = "dynemol_agent.visualization:main"
 
 [tool.setuptools]
-packages = ["tools"]
+packages = ["dynemol_agent"]

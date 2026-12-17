@@ -11,10 +11,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.dynemol import (run, prepare_run, inspect_coordinate_restart,
+from dynemol_agent.dynemol import (run, prepare_run, inspect_coordinate_restart,
                            AGENT_METADATA, COORDS_INPUT, COORDS_OUTPUT)
-from tools.continuation import prepare_continuation
-from tools.run_validation import check_run
+from dynemol_agent.continuation import prepare_continuation
+from dynemol_agent.run_validation import check_run
 
 CARD = '''DRIVER = MM_Dynamics
 file_type = structure

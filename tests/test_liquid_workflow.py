@@ -3,9 +3,9 @@ import tempfile
 import unittest
 from pathlib import Path
 from collections import Counter
-from tools.liquid_workflow import box_length, atom_records, validate_packing, write_card, load_preparation, checksum
-from tools.pdb_utils import convert_to_dynemol
-from tools.card_validation import validate_card
+from dynemol_agent.liquid_workflow import box_length, atom_records, validate_packing, write_card, load_preparation, checksum
+from dynemol_agent.pdb_utils import convert_to_dynemol
+from dynemol_agent.card_validation import validate_card
 import json
 
 

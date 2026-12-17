@@ -1,4 +1,4 @@
-"""Mode 2 preparation (tools.prepare_dynemol): consistency checks and a mocked packing."""
+"""Mode 2 preparation (dynemol_agent.prepare_dynemol): consistency checks and a mocked packing."""
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -7,8 +7,8 @@ from unittest.mock import patch
 
 import numpy as np
 
-from tools.errors import AgentError
-from tools.prepare_dynemol import prepare_dynemol, read_prm, read_psf
+from dynemol_agent.errors import AgentError
+from dynemol_agent.prepare_dynemol import prepare_dynemol, read_prm, read_psf
 
 # A generic three-atom species (types OW, HW, HW) used only as test data.
 WAT_PDB = '\n'.join([
@@ -88,7 +88,7 @@ class PrepareDynemolTests(unittest.TestCase):
         self.wat.write_text(WAT_PDB)
 
     def run_prepare(self, components, **kw):
-        with patch('tools.packmol.generate_structure', side_effect=fake_packmol):
+        with patch('dynemol_agent.packmol.generate_structure', side_effect=fake_packmol):
             return prepare_dynemol(components, self.ff, self.d/'run', density=kw.pop('density', .997),
                                    tolerance=kw.pop('tolerance', 1.), **kw)
 
@@ -181,7 +181,7 @@ class PrepareDynemolTests(unittest.TestCase):
 
     def test_packmol_error_is_shown(self):
         import os, stat
-        from tools.packmol import generate_structure
+        from dynemol_agent.packmol import generate_structure
         fake = self.d/'bin'; fake.mkdir()
         exe = fake/'packmol'
         exe.write_text('#!/bin/sh\necho " ERROR: Could not open file. Could not find file: x.pdb"\nexit 171\n')
@@ -207,7 +207,7 @@ class PrepareDynemolTests(unittest.TestCase):
             self.run_prepare([('WAT', self.wat, 400)], damping=-.1)
 
     def test_default_card_values(self):
-        from tools.liquid_workflow import write_card
+        from dynemol_agent.liquid_workflow import write_card
         write_card(self.d/'c.inpt', 'ABC', 100, 12, 300., 1.)
         card = (self.d/'c.inpt').read_text()
         self.assertIn('cutoff_radius = 10.d0', card)
@@ -251,7 +251,7 @@ class DWFFTests(PrepareDynemolTests.__bases__[0]):
         self.hoh.write_text(WAT_PDB.replace(' OW WAT', ' OX HOH').replace(' HW WAT', ' HX HOH'))
 
     def run_prepare(self, **kw):
-        with patch('tools.packmol.generate_structure', side_effect=fake_packmol):
+        with patch('dynemol_agent.packmol.generate_structure', side_effect=fake_packmol):
             return prepare_dynemol([('HOH', self.hoh, 400)], self.ff, self.d/'run', density=.997,
                                    tolerance=1., **kw)
 
@@ -288,7 +288,7 @@ if __name__ == '__main__':
 class PrmDuplicates(unittest.TestCase):
     """An atom type or parameter defined twice with different values stops preparation."""
     def check(self, extra_nonbonded='', extra_bonds='', extra_dihedrals=''):
-        from tools.prepare_dynemol import read_prm, check_prm_duplicates
+        from dynemol_agent.prepare_dynemol import read_prm, check_prm_duplicates
         text = PRM.replace('\nBONDS\n', '\nBONDS\n' + extra_bonds)
         if 'NONBONDED' in text:
             text = text.replace('NONBONDED\n', 'NONBONDED\n' + extra_nonbonded, 1)

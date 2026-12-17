@@ -63,3 +63,31 @@ Future task:
 Ensure that all structures generated or imported by
 Dynemol-Agent comply with this specification.
 Review the PDB conversion and validation routines.
+
+
+
+## DYN-004: Element symbols guessed from atom types (fixed)
+
+Status: Fixed in Dynemol SingleNode (December 2026)
+
+`MMSymbol_2_Symbol` derived the element from the first letter of the atom
+type, so `CL` became carbon and two-letter elements (Na, Ca, Cu, ...) were
+mis-assigned, giving wrong masses. Dynemol now reads the element from PDB
+columns 77-78 (input.pdb and frames.pdb) and stops when it is blank or unknown;
+all elements 1-103 are recognized, case-insensitively.
+
+
+
+## DYN-005: DWFF water mixed with other molecules (fixed)
+
+Status: Fixed in Dynemol SingleNode (December 2026)
+
+DWFF forced the atomic thermostat for the whole system, while the virial of
+ordinary molecules was molecular, so the pressure of a mixture was
+inconsistent (estimated +1,800 atm for 200 HOH + 200 acetonitrile). Dynemol
+now uses thermal groups: each ordinary molecule is one group (its centre of
+mass) and each DWFF atom a group of its own, for the thermostat, the kinetic
+tensor, the virial and the barostat scaling (Berendsen.f, barostat.f,
+MM_forces/f_inter_nonbonding.f). Systems made only of DWFF water keep the
+atomic thermostat.
+

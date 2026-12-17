@@ -1,4 +1,4 @@
-"""Mode 2 without a structure file: the molecule is built from its PSF (tools.psf_geometry)."""
+"""Mode 2 without a structure file: the molecule is built from its PSF (dynemol_agent.psf_geometry)."""
 import importlib.util
 import json
 from pathlib import Path
@@ -6,9 +6,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from tools.errors import AgentError
-from tools.prepare_dynemol import prepare_dynemol, read_psf
-from tools.psf_geometry import build_geometry, check_topology, elements_from_masses
+from dynemol_agent.errors import AgentError
+from dynemol_agent.prepare_dynemol import prepare_dynemol, read_psf
+from dynemol_agent.psf_geometry import build_geometry, check_topology, elements_from_masses
 from tests.test_prepare_dynemol import PRM, WAT_PDB, WAT_PSF, fake_packmol
 
 HAVE_RDKIT = importlib.util.find_spec('rdkit') is not None
@@ -90,7 +90,7 @@ class BuildWithRDKit(unittest.TestCase):
         atoms = [l for l in out.read_text().splitlines() if l.startswith('ATOM')]
         self.assertEqual([l[12:16].strip() for l in atoms], ['YN', 'YC', 'CT', 'HC', 'HC', 'HC'])
         self.assertEqual([l[76:78].strip() for l in atoms], ['N', 'C', 'C', 'H', 'H', 'H'])
-        from tools.liquid_workflow import check_single_molecule_pdb
+        from dynemol_agent.liquid_workflow import check_single_molecule_pdb
         check_single_molecule_pdb(out)
 
     def test_water_from_psf(self):
@@ -112,8 +112,8 @@ class PrepareWithoutPDB(unittest.TestCase):
             Path(output).write_text(WAT_PDB)
             return dict(source=f'built from {residue}.psf', optimizer='MMFF94', net_charge=0,
                         formula='H2O', bond_orders={'single': 2}, smiles='O', seed=seed)
-        with patch('tools.psf_geometry.build_geometry', side_effect=fake_build), \
-             patch('tools.packmol.generate_structure', side_effect=fake_packmol):
+        with patch('dynemol_agent.psf_geometry.build_geometry', side_effect=fake_build), \
+             patch('dynemol_agent.packmol.generate_structure', side_effect=fake_packmol):
             prepare_dynemol([('WAT', None, 400)], self.ff, self.d/'run', density=.997, tolerance=1.)
         manifest = json.loads((self.d/'run/preparation.json').read_text())
         species = manifest['species'][0]
@@ -125,7 +125,7 @@ class PrepareWithoutPDB(unittest.TestCase):
 class ComponentOption(unittest.TestCase):
     def test_two_or_three_values(self):
         import argparse
-        from tools.liquid_workflow import _mode2_kwargs
+        from dynemol_agent.liquid_workflow import _mode2_kwargs
         parser = argparse.ArgumentParser()
         a = argparse.Namespace(dynemol_ff=Path('ff'), component=[['ACN', '200'], ['WAT', 'W.pdb', '200']],
                                center=None, dwff_type=None, density=.85, smiles=None, residue=None,

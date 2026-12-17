@@ -1,0 +1,18 @@
+REMARK   heptazine, GAFF types
+HETATM    1   NA HTZ A   1       0.338   0.003  -0.257  1.00  0.00           N
+HETATM    2   CP HTZ A   1      -0.841  -0.770   0.058  1.00  0.00           C
+HETATM    3   NB HTZ A   1      -1.560  -1.243  -0.973  1.00  0.00           N
+HETATM    4   CA HTZ A   1      -1.228  -0.895  -2.210  1.00  0.00           C
+HETATM    5   H5 HTZ A   1      -1.945  -1.251  -2.926  1.00  0.00           H
+HETATM    6   NB HTZ A   1      -0.102  -0.235  -2.596  1.00  0.00           N
+HETATM    7   CP HTZ A   1       0.757   0.190  -1.634  1.00  0.00           C
+HETATM    8   NB HTZ A   1       1.910   0.880  -1.841  1.00  0.00           N
+HETATM    9   CA HTZ A   1       2.685   1.111  -0.772  1.00  0.00           C
+HETATM   10   H5 HTZ A   1       3.725   1.430  -0.996  1.00  0.00           H
+HETATM   11   NB HTZ A   1       2.311   0.989   0.440  1.00  0.00           N
+HETATM   12   CP HTZ A   1       1.132   0.485   0.745  1.00  0.00           C
+HETATM   13   NB HTZ A   1       0.780   0.201   2.029  1.00  0.00           N
+HETATM   14   CA HTZ A   1      -0.379  -0.352   2.252  1.00  0.00           C
+HETATM   15   H5 HTZ A   1      -0.534  -0.535   3.260  1.00  0.00           H
+HETATM   16   NB HTZ A   1      -1.215  -0.828   1.313  1.00  0.00           N
+END

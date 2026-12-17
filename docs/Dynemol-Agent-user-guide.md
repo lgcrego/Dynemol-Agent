@@ -1,10 +1,10 @@
 # Dynemol-Agent — User guide
 
-**Documentation for the v0.1.0 development milestone · December 2026**
+**Version 0.3.0 · December 2026**
 
 DynEMol research group · Department of Physics · Universidade Federal de Santa Catarina (UFSC)
 
-> Scope: classical molecular dynamics of neutral, fully flexible molecular liquids, with screened thermalization. This is a research prototype, not a guarantee of thermodynamic equilibrium. This guide was checked against the archived source-audit snapshot preceding v0.1.0 and the reported successful 114-test recovery run; the private remote commit itself was not independently inspected.
+> Scope: classical molecular dynamics of fully flexible liquids and solutions — pure liquids from SMILES (Mode 1) and any system with a Dynemol-ready force field (Mode 2), including Dynemol's dissociative water — with screened thermalization. Passing the screening is strong evidence of a stable, on-target state, not a proof of equilibrium for every property.
 
 ## Contents
 
@@ -31,7 +31,10 @@ The scientific objective is to reduce manual supervision without replacing physi
 
 ```mermaid
 flowchart TD
-    A[Single-molecule structure] --> B[AmberTools / ParmEd / Packmol]
+    A1[Mode 1: SMILES] --> B1[RDKit / AmberTools / ParmEd]
+    A2[Mode 2: input.prm + PSFs, optional PDBs or system PDB] --> B2[checks, geometry from PSF]
+    B1 --> B[Packmol, or the supplied structure]
+    B2 --> B
     B --> C[Validated inputs and manifest]
     C --> D[Four-stage preliminary relaxation]
     D --> R[Internal-temperature reset]
@@ -41,12 +44,12 @@ flowchart TD
     H -->|Fails, budget left| I[10 ps extension]
     I --> G
     H -->|Passes| P[10 ps check at production coupling]
-    P --> J[Researcher reviews production readiness]
+    P --> J[Production input set written]
     H -->|Budget exhausted| K[Review the failing criteria]
     H -->|Validation failure| L[Diagnose and preserve evidence]
 ```
 
-Stages A (preparation), B (preliminary relaxation) and C (thermalization) are implemented as explicit workflows. Production MD and system-specific physical analysis (Stages D/E) remain researcher-directed. The engine supports additional electronic and QM/MM capabilities, but this guide does not imply that these are autonomously managed by v0.1.0.
+Stages A (preparation), B (preliminary relaxation) and C (thermalization) are implemented as explicit workflows. Production MD and system-specific physical analysis (Stages D/E) remain researcher-directed. The engine supports additional electronic and QM/MM capabilities; these are not managed by the agent.
 
 ## 2. Installation and environment
 
@@ -54,15 +57,14 @@ Stages A (preparation), B (preliminary relaxation) and C (thermalization) are im
 
 Linux, Bash, Git, Python 3.11 (development environment), an independently built compatible Dynemol executable and launcher, AmberTools24, and Packmol with periodic packing support (21.2.3 used during development). The engine must support the agent coordinate checkpoint interface and effective thermal metadata. See the separate [Dynemol engine guide](Dynemol_user_guide.pdf) for building the Fortran engine; verify your actual engine branch and compiler requirements. The engine guide describes its master branch, not necessarily the agent-tested SingleNode build.
 
-Clone the private repository using an authorized GitHub account:
+Clone the repository:
 
 ```bash
 git clone https://github.com/lgcrego/Dynemol-Agent.git
 cd Dynemol-Agent
-git checkout v0.1.0
 ```
 
-For ongoing development use `git switch main` instead of checking out a detached tag. All subsequent commands assume the repository root and Bash.
+All subsequent commands assume the repository root and Bash. Dynemol itself must be the `SingleNode` branch of [lgcrego/dynemol](https://github.com/lgcrego/dynemol) from December 2026 or later: it contains the agent interface (`Agent_Interface.f`, binary restart in `sandbox.trunk/`), element symbols read from the PDB, and the thermal groups needed for dissociative water mixed with other molecules.
 
 ### 2.2 Python environment
 
@@ -75,9 +77,9 @@ python3 -m pip install -r requirements.txt
 python3 -m pip install -e .
 ```
 
-`pyproject.toml` declares the package (`tools`), its minimum dependency versions and two commands: `dynemol-agent` (same as `python3 -m tools.liquid_workflow`) and `dynemol-agent-plot` (same as `python3 -m tools.visualization`). `requirements.txt` keeps the exact versions verified in development. With the editable install, edits in the checkout take effect without reinstalling; the `python3 -m tools...` form keeps working from the repository root.
+`pyproject.toml` declares the package (`dynemol_agent`), its minimum dependency versions and two commands: `dynemol-agent` (same as `python3 -m dynemol_agent.liquid_workflow`) and `dynemol-agent-plot` (same as `python3 -m dynemol_agent.visualization`). `requirements.txt` keeps the exact versions verified in development. With the editable install, edits in the checkout take effect without reinstalling; the `python3 -m dynemol_agent...` form keeps working from the repository root.
 
-Verified versions at the milestone:
+Versions verified in development (`requirements.txt`):
 
 | Dependency | Version | Role |
 |---|---|---|
@@ -85,9 +87,9 @@ Verified versions at the milestone:
 | ParmEd | 4.3.1 | Amber topology reading and conversion |
 | SciPy | 1.17.0 | Statistical and relaxation analysis |
 | Matplotlib | 3.10.8 | Figures |
-| RDKit | ≥ 2023.09 (record the installed version) | Molecular structures from SMILES (ETKDGv3 + MMFF94); required |
+| RDKit | 2026.09.3 | Mode 1 structures from SMILES; Mode 2 molecules built from a PSF |
 
-RDKit is a required dependency: molecular structures are generated from SMILES with RDKit as the primary preparation route. It is installed by `pip install -r requirements.txt` or `pip install -e .`; record the installed version with the other dependencies.
+`dynemol-agent check-env` lists the Python packages, programs and launcher it finds, and what each missing item is needed for.
 
 ### 2.3 External programs
 
@@ -105,27 +107,29 @@ python3 -m pip show numpy ParmEd scipy matplotlib
 
 The `unset PYTHONPATH` avoids importing AmberTools' bundled Python packages in place of the intended virtual environment. Preserve other environment settings required by your engine. Set OpenMP threads according to your machine or allocation; `OPENBLAS_NUM_THREADS` is not the Dynemol OpenMP setting.
 
-The default launcher is `~/bin/run-SN.sh`. It must run synchronously from the stage directory, accept the optional `preview` argument when using preview, preserve the agent environment variables, return a meaningful exit status and produce native Dynemol outputs. A scheduler submission command that returns before MD completes is not a drop-in replacement. Confirm the launcher file exists and test it on a disposable run before starting a long workflow.
+**Launcher.** The agent runs Dynemol through a launcher script: `--launcher PATH` on the command line, or else the environment variable `DYNEMOL_AGENT_LAUNCHER`; with neither, commands that run MD stop at once with a message. The script must run Dynemol synchronously in the stage directory, pass on the optional `preview` argument, keep the environment it receives (the agent sets `AGENT` and `AGENT_RESUME`), and return Dynemol's exit status. [`examples/launcher/run-dynemol.sh`](../examples/launcher/run-dynemol.sh) is a template. A scheduler submission command that returns before MD completes does not work. Test the launcher on a disposable run before starting a long workflow.
 
 ### 2.4 Installation check
 
 ```bash
-OPENBLAS_NUM_THREADS=1 python3 -m unittest discover -s tests -p 'test*.py' -v
-python3 -m tools.liquid_workflow --help
-python3 -m tools.liquid_workflow run-all --help
+dynemol-agent check-env
+OPENBLAS_NUM_THREADS=1 python3 -m unittest discover -s tests -p 'test*.py'
+dynemol-agent run-all --help
 ```
 
-The v0.1.0 original and fresh-clone environments both reported 114 passing tests without skips; after the December 2026 cleanup the suite has 124 tests. This checks the Python baseline, not the availability or physics of every external executable. If the real ParmEd test is skipped, check the active Python interpreter rather than accepting the skip as a full validation.
+The suite has 158 tests. Tests that need RDKit or ParmEd are skipped where these are missing; with the full environment none should be skipped. This checks the Python layer, not the external programs or the physics.
 
 ## 3. Repository organization
 
 | Path | Purpose |
 |---|---|
-| `tools/` | 18 Python modules implementing preparation, execution, analysis and control |
+| `dynemol_agent/` | Python package (24 modules) implementing preparation, execution, analysis and control |
 | `tests/` | Regression tests and explicit scientific validation scripts |
 | `tests/fixtures/` | Reference topologies and coordinates, including CLB impropers |
 | `overrides/` | Validated supplementary GAFF2 parameters (`DMS.frcmod` for DMSO), suggested by name when needed |
-| `docs/` | Engine guide, protocol notes and known issues |
+| `examples/` | Inputs and commands of tested systems (Mode 1, water–acetonitrile, DWFF water–acetonitrile, heptazine in water) and a launcher template |
+| `utils/` | Analysis helpers, e.g. `proton_transfer_check.py` for dissociative water |
+| `docs/` | This guide, the Dynemol engine guide, known issues, development history and technical notes |
 | `requirements.txt` | Verified Python dependencies |
 | `simulations/` | Local generated simulation directories; excluded from Git |
 
@@ -137,9 +141,9 @@ The following commands run the standard workflow for a **new** chlorobenzene sys
 
 ```bash
 RUN=simulations/clb_tutorial
-LAUNCHER="$HOME/bin/run-SN.sh"
+LAUNCHER="$DYNEMOL_AGENT_LAUNCHER"      # your launcher script (§2.3)
 mkdir -p simulations
-python3 -m tools.liquid_workflow prepare \
+python3 -m dynemol_agent.liquid_workflow prepare \
     --smiles 'Clc1ccccc1' --residue CLB --formula C6H5Cl \
     --count 100 --density 1.098 --temperature 300 --pressure 1 \
     --output "$RUN"
@@ -155,12 +159,12 @@ less "$RUN/amber/tleap.log"
 Proceed only if preparation is successful and parameters and warnings have been reviewed:
 
 ```bash
-python3 -m tools.liquid_workflow relax --output "$RUN" --launcher "$LAUNCHER"
-python3 -m tools.visualization "$RUN/relaxation"
-python3 -m tools.liquid_workflow relax-internal-T --output "$RUN" \
+python3 -m dynemol_agent.liquid_workflow relax --output "$RUN" --launcher "$LAUNCHER"
+python3 -m dynemol_agent.visualization "$RUN/relaxation"
+python3 -m dynemol_agent.liquid_workflow relax-internal-T --output "$RUN" \
     --launcher "$LAUNCHER" --dry-run
-python3 -m tools.liquid_workflow relax-internal-T --output "$RUN" --launcher "$LAUNCHER"
-python3 -m tools.liquid_workflow thermalize --output "$RUN" \
+python3 -m dynemol_agent.liquid_workflow relax-internal-T --output "$RUN" --launcher "$LAUNCHER"
+python3 -m dynemol_agent.liquid_workflow thermalize --output "$RUN" \
     --launcher "$LAUNCHER" --dry-run
 ```
 
@@ -168,7 +172,7 @@ The thermalization dry run checks the proposed pilot preparation without running
 
 ```bash
 set -o pipefail
-python3 -u -m tools.liquid_workflow thermalize --output "$RUN" \
+python3 -u -m dynemol_agent.liquid_workflow thermalize --output "$RUN" \
     --launcher "$LAUNCHER" 2>&1 | tee "$RUN/thermalization.log"
 ```
 
@@ -176,7 +180,7 @@ Review the result (these files appear after the applicable workflow finishes):
 
 ```bash
 python3 -m json.tool "$RUN/thermalization/final_decision.json"
-python3 -m tools.visualization "$RUN/thermalization"
+python3 -m dynemol_agent.visualization "$RUN/thermalization"
 ls "$RUN/production_input"       # present only if the production check passed (§7.4)
 ```
 
@@ -184,7 +188,7 @@ ls "$RUN/production_input"       # present only if the production check passed (
 
 ```bash
 set -o pipefail
-python3 -u -m tools.liquid_workflow run-all \
+python3 -u -m dynemol_agent.liquid_workflow run-all \
     --smiles 'Clc1ccccc1' --residue CLB --formula C6H5Cl \
     --count 100 --density 1.098 --output "$RUN" \
     --launcher "$LAUNCHER" 2>&1 | tee "$RUN.run-all.log"
@@ -238,7 +242,7 @@ Temperature and pressure are written to the card and used as screening targets; 
 For a molecule requiring independently validated additional parameters, use the repeatable `--frcmod` option. For example, a fresh DMSO preparation can use:
 
 ```bash
-python3 -m tools.liquid_workflow prepare --smiles 'CS(C)=O' \
+python3 -m dynemol_agent.liquid_workflow prepare --smiles 'CS(C)=O' \
     --residue DMS --formula C2H6OS --density 1.0955 \
     --frcmod overrides/DMS.frcmod --output simulations/dms_tutorial
 ```
@@ -247,7 +251,7 @@ The override is copied into the run and hashed; the agent does not invent parame
 
 ### 5.5 Proper and improper torsions
 
-Periodic Amber impropers are exported separately from proper dihedrals (`!NIMPHI` versus `!NPHI`). The converter accounts for the GAFF reader's ordering permutation and distinct parameter-matching symmetry. The supported improper scope is nonnegative finite force constants, positive integral periodicities, phases within 0.001° of multiples of 180°, and at most five terms. Harmonic impropers, CMAP, Urey–Bradley and additional unsupported terms are rejected. Proper 1–4 scaling is checked separately; impropers do not define scaled 1–4 pairs. See [improper export notes](README_improper_export.md) and [known issues](known_issues.md), especially DYN-001 on explicit 1–4 LJ parameters. Do not claim unrestricted Amber equivalence.
+Periodic Amber impropers are exported separately from proper dihedrals (`!NIMPHI` versus `!NPHI`). The converter accounts for the GAFF reader's ordering permutation and distinct parameter-matching symmetry. The supported improper scope is nonnegative finite force constants, positive integral periodicities, phases within 0.001° of multiples of 180°, and at most five terms. Harmonic impropers, CMAP, Urey–Bradley and additional unsupported terms are rejected. Proper 1–4 scaling is checked separately; impropers do not define scaled 1–4 pairs. See [improper export notes](improper_export.md) and [known issues](known_issues.md), especially DYN-001 on explicit 1–4 LJ parameters. Do not claim unrestricted Amber equivalence.
 
 ### 5.6 Mode 2: user structures with a Dynemol-ready force field
 
@@ -325,7 +329,7 @@ Consequences downstream:
 
 ## 6. Preliminary relaxation
 
-`python3 -m tools.liquid_workflow relax --output RUN` verifies the preparation hashes and executes four sequential stages with a Berendsen thermostat/barostat. The prescribed settings are specific to this prototype and are not universal optimum couplings.
+`python3 -m dynemol_agent.liquid_workflow relax --output RUN` verifies the preparation hashes and executes four sequential stages with a Berendsen thermostat/barostat. The prescribed settings are specific to this prototype and are not universal optimum couplings.
 
 | Stage | Duration (ps) | Steps | dt (fs) | Thermal coupling (ps) | Pressure coupling (ps) |
 |---|---:|---:|---:|---:|---:|
@@ -345,7 +349,7 @@ A successful preliminary workflow means all four segments passed execution valid
 
 For molecular liquids Dynemol selects the molecular Berendsen thermostat, which rescales only centre-of-mass velocities. Kinetic energy in intramolecular motion (rotation and vibration) is neither removed nor supplied by the thermostat; it changes only through slow intra-/intermolecular energy transfer (time constant about 50–70 ps in Tests 40/41). Any internal excess or deficit left by preliminary relaxation therefore dominates thermalization time.
 
-`python3 -m tools.liquid_workflow relax-internal-T --output RUN` runs between `relax` and `thermalize` and corrects this directly (`tools/relax_internal_T.py`). Each cycle:
+`python3 -m dynemol_agent.liquid_workflow relax-internal-T --output RUN` runs between `relax` and `thermalize` and corrects this directly (`dynemol_agent/relax_internal_T.py`). Each cycle:
 
 1. prepares a normal binary continuation of the previous run (stage_04 card unchanged: 0.1 fs, 0.01 ps thermal and 0.005 ps pressure coupling);
 2. rewrites `velocity_MM.inpt`: keeps every molecular centre-of-mass velocity, redraws motion relative to each centre of mass from a Maxwell–Boltzmann distribution at the bath temperature, removes each molecule's drawn net momentum and scales the result to exactly (3N−3M)k<sub>B</sub>T/2 (coordinates are not modified);
@@ -374,7 +378,7 @@ The revised `barostat.f` translates each non-DWFF molecule rigidly in inter mode
 
 ### 7.1 Procedure
 
-`liquid_workflow thermalize` (module `tools/thermalization.py`) starts from the last `relax_internal_T` cycle when that stage has finished (`converged`, `not_required` or `max_cycles`), refuses a `relax_internal_T` directory without `final.json`, and otherwise starts from `stage_04_stabilize`. Every segment is a binary continuation of the previous one with the same Berendsen NPT card; only timing and coupling change. Targets (temperature, pressure) come from the card.
+`liquid_workflow thermalize` (module `dynemol_agent/thermalization.py`) starts from the last `relax_internal_T` cycle when that stage has finished (`converged`, `not_required` or `max_cycles`), refuses a `relax_internal_T` directory without `final.json`, and otherwise starts from `stage_04_stabilize`. Every segment is a binary continuation of the previous one with the same Berendsen NPT card; only timing and coupling change. Targets (temperature, pressure) come from the card.
 
 | Phase | Duration | Time step | Thermal / pressure coupling | Repeats |
 |---|---:|---:|---:|---|
@@ -505,8 +509,8 @@ Density is screened for stationarity and uncertainty, not agreement with the ini
 ### 9.1 Raw workflow plots
 
 ```bash
-python3 -m tools.visualization "$RUN/relaxation" --format png --dpi 300
-python3 -m tools.visualization "$RUN/thermalization" --format png
+python3 -m dynemol_agent.visualization "$RUN/relaxation" --format png --dpi 300
+python3 -m dynemol_agent.visualization "$RUN/thermalization" --format png
 ```
 
 The input is a directory containing `workflow_history.json`, not an arbitrary simulation parent. Figures are saved under its `analysis/` subdirectory; rerunning may replace figures of the same name. Completed stages are plotted with cumulative time and stage boundaries. Missing data may be omitted with warnings. The raw nuclear and thermodynamic logs may have different sample grids; respect those grids. Thermal reconstruction requires verified metadata.
@@ -577,8 +581,8 @@ For custom workflows, use the Python interfaces rather than constructing a stage
 
 ```python
 from pathlib import Path
-from tools.dynemol import prepare_run, run
-from tools.run_validation import check_run
+from dynemol_agent.dynemol import prepare_run, run
+from dynemol_agent.run_validation import check_run
 
 source = Path('simulations/clb_tutorial')
 workdir = Path('simulations/clb_manual_quench')
@@ -592,7 +596,7 @@ if not result.ok:
 for warning in result.warnings:
     print('Warning:', warning)
 # Explicitly launch only after reviewing inputs:
-# run(workdir, launcher='~/bin/run-SN.sh')
+# run(workdir)        # launcher: $DYNEMOL_AGENT_LAUNCHER, or launcher=PATH
 # checked = check_run(workdir)
 # if not checked.ok:
 #     raise RuntimeError('; '.join(checked.errors))
@@ -600,11 +604,11 @@ for warning in result.warnings:
 
 `prepare_run` assembles and validates inputs without executing MD; it requires a new directory. `write_card(template, output, updates)` changes only existing active assignments, preserves original spelling/comments and refuses overwrite. `preview(workdir, launcher=...)` invokes the actual engine in preview mode; it is not a pure dry run and must use a disposable directory separate from the real run. `run` executes synchronously and refuses to overwrite existing output artifacts. `check_run` returns validation status, warnings and errors.
 
-For a custom continuation from a validated source, `tools.continuation.prepare_continuation(previous, workdir, forcefield_files, duration_ps=..., steps=..., system_kind='periodic')` assembles a new directory from the endpoint. Then inspect and run separately. `tools.workflow.Stage` and `run_workflow` support a prescribed multi-stage protocol. Review the source signatures and tests for advanced use; these research interfaces are not a stable public API contract.
+For a custom continuation from a validated source, `dynemol_agent.continuation.prepare_continuation(previous, workdir, forcefield_files, duration_ps=..., steps=..., system_kind='periodic')` assembles a new directory from the endpoint. Then inspect and run separately. `dynemol_agent.workflow.Stage` and `run_workflow` support a prescribed multi-stage protocol. Review the source signatures and tests for advanced use; these research interfaces are not a stable public API contract.
 
 ### 11.2 Module inventory (22 modules)
 
-| Subsystem | Modules (under `tools/`, suffix `.py` omitted) |
+| Subsystem | Modules (under `dynemol_agent/`, suffix `.py` omitted) |
 |---|---|
 | Structure and parameterization | `smiles_to_pdb`, `pdb_utils`, `packmol`, `ambertools`, `dynemol_ff`, `prepare_dynemol` |
 | Engine integration | `dynemol`, `card_validation`, `continuation`, `run_validation` |
@@ -612,7 +616,7 @@ For a custom continuation from a validated source, `tools.continuation.prepare_c
 | Physical analysis and screening | `analysis`, `thermal`, `equilibration` |
 | Diagnostics | `visualization`, `errors`, `check_plot` |
 
-The command-line drivers are invoked with `python3 -m tools.MODULE` from the repository root. Many modules are libraries, not CLI applications; use the source and unit tests for their functions. The legacy experiment scripts should not be mistaken for the recommended workflow entry points.
+The command-line drivers are invoked with `python3 -m dynemol_agent.MODULE` from the repository root. Many modules are libraries, not CLI applications; use the source and unit tests for their functions. The legacy experiment scripts should not be mistaken for the recommended workflow entry points.
 
 ## 12. Validation and troubleshooting
 
@@ -674,7 +678,7 @@ When the export finds conflicting parameters and the repository holds a validate
 
 ### 13.1 Before production
 
-After `passes_screening`, review raw time series, internal and atomic temperatures, density, pressure, potential energy, molecular geometry and relevant structural observables (e.g. RDFs, orientational or conformational distributions). Compare independent replicas and assess autocorrelation and effective sample sizes for the actual scientific quantity. Select an ensemble, time step, coupling, duration and output stride appropriate for production. Prepare a new validated continuation with an explicitly chosen card; v0.1.0 does not automatically certify or launch a general production workflow. Keep the equilibration endpoint and its parameters unchanged as provenance.
+After `passes_screening`, review raw time series, internal and atomic temperatures, density, pressure, potential energy, molecular geometry and relevant structural observables (e.g. RDFs, orientational or conformational distributions). Compare independent replicas and assess autocorrelation and effective sample sizes for the actual scientific quantity. Select an ensemble, time step, coupling, duration and output stride appropriate for production. When the production check passes, `RUN/production_input/` holds the inputs of a production run (§7.4); adjust its length and outputs, or prepare another continuation with an explicitly chosen card. The agent does not launch production runs. Keep the equilibration endpoint and its parameters unchanged as provenance.
 
 ### 13.2 Record and preserve
 
@@ -692,20 +696,22 @@ Keep the agent repository and the Fortran repository under separate version cont
 
 ### 13.3 Scientific limitations
 
-- Validation is strongest for the tested neutral, fully flexible molecular liquids; mixtures, ions, constrained systems, reactive water, arbitrary targets and nonadiabatic/QM/MM automation are not established by this release.
+- Validation covers the tested systems: neutral molecular liquids (Mode 1), water–acetonitrile mixtures, a solute in water, dissociative water pure and mixed, and a charged host–guest complex with counter-ions (Mode 2; see `docs/development_history.md`). Constrained systems, other temperatures and pressures, and QM/MM automation are not established.
 - Targets are read from the card; preparation accepts other temperatures and pressures, but only 300 K and 1 atm have been tested.
 - GAFF2 conversion rejects interactions that cannot be represented by the engine. DYN-001 explicit 1–4 LJ handling remains open; DYN-002 optimization robustness and DYN-003 PDB format are documented limitations.
 - Block uncertainties and the time-to-target estimate are approximate.
 - A successful launcher exit, numerical validation, screening pass and scientific production readiness are distinct milestones. A fixed-duration run is not necessarily equilibrated.
 - `relax-internal-T` applies to molecular-thermostat, fully flexible liquids; it resets internal velocities and does not modify coordinates, force field or thermostat. Its convergence rule uses tail means of 0.5 ps cycles.
 - Thermalization extends in fixed 10 ps segments; it does not change force-field parameters, thermostat, time step or budget autonomously, and the production check reports without acting.
-- Python regression tests do not validate all combinations of external tools and engine branches. The documented baseline passed 114 tests in the original environment and independent GitHub clone, 131 after the addition of `relax-internal-T`, 77 after the December 2026 cleanup and 124 with the error-message, production-input and Mode 2 tests; the examples in this guide were source-checked but not newly executed against the external MD engine.
+- Python regression tests (158) do not validate all combinations of external tools and engine branches.
 
 ## 14. Further documentation
 
 - [Dynemol engine user guide](Dynemol_user_guide.pdf): native engine installation, card keywords, input/output formats and background.
 - [Known issues](known_issues.md) and [simulation protocol](simulation_protocol.md): engine limitations and isolated force-field numerical validation settings (not condensed-phase production settings).
-- [Improper export](README_improper_export.md): torsion mapping, constraints and numerical validation.
+- [Improper export](improper_export.md): torsion mapping, constraints and numerical validation.
 - [Test inventory](test_inventory.md): development and regression-test organization.
+- [Development history](development_history.md): the tests behind the defaults.
+- [Examples](../examples/README.md): inputs and commands of tested systems.
 
 For questions or bug reports, include the agent and engine commit hashes, exact command, effective card, relevant validation errors and a minimal reproducible example. Do not publish confidential structures or credentials. Keep this guide updated when changing supported regimes, command-line options, file schemas, defaults or validation policy.

@@ -1,0 +1,5 @@
+REMARK   one DWFF water molecule (types OX, HX)
+HETATM    1  OX  HOH A   1      10.203   7.604  12.673  1.00  0.00           O
+HETATM    2  HX  HOH A   1       9.626   6.787  12.673  1.00  0.00           H
+HETATM    3  HX  HOH A   1       9.626   8.420  12.673  1.00  0.00           H
+END

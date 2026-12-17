@@ -1,0 +1,26 @@
+REMARKS acetonitrile ACN, six-site model (Nikitin & Lyubartsev, J Comput Chem 28, 2020 (2007))
+
+        6 !NATOM
+         1 SYS      1        ACN      YN       YN       -0.512600       14.011
+         2 SYS      1        ACN      YC       YC        0.491700       12.011
+         3 SYS      1        ACN      CT       CT       -0.550300       12.011
+         4 SYS      1        ACN      HY       HY        0.190400       1.0080
+         5 SYS      1        ACN      HY       HY        0.190400       1.0080
+         6 SYS      1        ACN      HY       HY        0.190400       1.0080
+
+        5 !NBOND: bonds
+        1     2             2     3             3     4             3     5
+        3     6 
+  
+  
+        7 !NTHETA: angles
+        1     2     3            2     3     4            2     3     5
+        2     3     6            4     3     5            4     3     6
+        5     3     6 
+  
+  
+       0 !NPHI: dihedrals
+
+       0 !NIMPHI: impropers
+
+       0 !AD-HOC: flex

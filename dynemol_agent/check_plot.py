@@ -10,7 +10,7 @@ potential energy per molecule):
   dashed line   mean of the thermalization window the check is compared with
 The panel title gives PASS/FAIL of that criterion and the numbers it was judged on.
 
-Acceptance bands (tools.equilibration.Criteria):
+Acceptance bands (dynemol_agent.equilibration.Criteria):
   COM T         target +- error limit (|mean - target| and |drift| must not exceed it)
   internal T    target +- max(5 K, 2 SE), capped at 10 K; mean only (consistency check)
   pressure      target +- error limit

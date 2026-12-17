@@ -4,8 +4,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from tools.errors import AgentError
-from tools.prepare_dynemol import prepare_dynemol, read_structure
+from dynemol_agent.errors import AgentError
+from dynemol_agent.prepare_dynemol import prepare_dynemol, read_structure
 from tests.test_prepare_dynemol import PRM, WAT_PSF
 
 SIDE = 25.0

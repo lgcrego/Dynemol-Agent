@@ -1,7 +1,7 @@
 """Plain-text console report of thermalization: one table per assessment window.
 
 Only formatting lives here; the numbers and pass/fail come from the assessment
-(tools.equilibration.criterion_details), so the report cannot disagree with the decision.
+(dynemol_agent.equilibration.criterion_details), so the report cannot disagree with the decision.
 """
 from datetime import datetime
 import os

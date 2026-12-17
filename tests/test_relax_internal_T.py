@@ -9,8 +9,8 @@ from unittest.mock import patch
 
 import numpy as np
 
-from tools import relax_internal_T as q
-from tools import liquid_workflow as lw
+from dynemol_agent import relax_internal_T as q
+from dynemol_agent import liquid_workflow as lw
 
 FIXTURE = Path(__file__).parent/'fixtures/clb_relax_internal_T'
 
@@ -280,7 +280,7 @@ class RelaxWarmStartWiring(unittest.TestCase):
         self.manifest = dict(residue='CLB', temperature_K=300.)
 
     def call(self, **kw):
-        from tools import workflow
+        from dynemol_agent import workflow
         with patch.object(lw, 'load_preparation', return_value=self.manifest), \
              patch.object(workflow, 'run_workflow') as rw:
             lw.relax(self.root, 'launcher', **kw)
@@ -303,8 +303,8 @@ class RelaxWarmStartWiring(unittest.TestCase):
         self.assertFalse((self.root/'warm_start').exists())
 
     def test_run_workflow_sets_read_velocities(self):
-        from tools import workflow
-        from tools.workflow import Stage
+        from dynemol_agent import workflow
+        from dynemol_agent.workflow import Stage
         seen = {}
         def fake_prepare(**kw):
             seen.update(kw); raise RuntimeError('stop after preparation')

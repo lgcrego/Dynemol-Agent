@@ -5,7 +5,7 @@ from types import SimpleNamespace as NS
 from unittest.mock import patch
 import sys
 import importlib
-from tools.liquid_workflow import stage_frcmods, leap_script, checksum
+from dynemol_agent.liquid_workflow import stage_frcmods, leap_script, checksum
 
 class TestOverrides(unittest.TestCase):
     def test_no_override(self):
@@ -40,7 +40,7 @@ class TestDiagnostics(unittest.TestCase):
         fake=NS(load_file=lambda *a,**kw:topology,topologyobjects=NS(DihedralTypeList=list))
         with patch.dict(sys.modules,{'parmed':fake}):
             # Load isolated module so a real ParmEd installation is not replaced permanently.
-            spec=importlib.util.spec_from_file_location('diagnostic_converter',Path(__file__).resolve().parents[1]/'tools/dynemol_ff.py')
+            spec=importlib.util.spec_from_file_location('diagnostic_converter',Path(__file__).resolve().parents[1]/'dynemol_agent/dynemol_ff.py')
             mod=importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
             with TemporaryDirectory() as d:
                 out=Path(d)/'export'

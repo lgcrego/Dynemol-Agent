@@ -1,7 +1,7 @@
 """Inspect an existing Dynemol simulation without changing it."""
 import argparse
 from pathlib import Path
-from tools.run_validation import check_run
+from dynemol_agent.run_validation import check_run
 
 
 def main():

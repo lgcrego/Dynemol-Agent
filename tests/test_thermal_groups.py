@@ -10,9 +10,9 @@ import unittest
 
 import numpy as np
 
-from tools import relax_internal_T as q
-from tools.equilibration import RollingAssessment
-from tools.thermal import read_thermal_metadata, thermal_groups
+from dynemol_agent import relax_internal_T as q
+from dynemol_agent.equilibration import RollingAssessment
+from dynemol_agent.thermal import read_thermal_metadata, thermal_groups
 
 HOH_PSF = """PSF
 

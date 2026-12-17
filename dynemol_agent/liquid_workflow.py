@@ -1,6 +1,6 @@
 """Stagewise preparation, relaxation and thermalization of neutral molecular liquids.
 
-Reuses the existing Dynemol-Agent tools; thermalization is tools.thermalization.
+Reuses the other Dynemol-Agent modules; thermalization is dynemol_agent.thermalization.
 Run prepare, inspect outputs, then relax, relax-internal-T (optional, recommended) and
 thermalize in that order.
 """
@@ -428,7 +428,7 @@ def relaxation_endpoint(root):
 
 
 def relax_internal_t(root, launcher, dry_run, settings=None):
-    """Internal-T relaxation between relaxation and thermalization (tools.relax_internal_T)."""
+    """Internal-T relaxation between relaxation and thermalization (dynemol_agent.relax_internal_T)."""
     from .relax_internal_T import run_relax_internal_T, InternalTSettings
     m = load_preparation(root)
     if (root/'thermalization').exists():
@@ -488,7 +488,7 @@ def thermalization_settings(production_check=True, extension_dt=None, extension_
 
 
 def thermalize(root, launcher, dry_run, production_check=True, settings=None):
-    """Pilot, extensions and production-coupling check (tools.thermalization)."""
+    """Pilot, extensions and production-coupling check (dynemol_agent.thermalization)."""
     from .thermalization import run_thermalization
     from .production_input import write_production_input
     m = load_preparation(root)
@@ -727,8 +727,10 @@ def _print_summary(root, s, decision):
 def main():
     # Keep output in order when piped (e.g. through tee): line-buffer stdout like stderr.
     sys.stdout.reconfigure(line_buffering=True)
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(prog='dynemol-agent', description=__doc__)
     subs = parser.add_subparsers(dest='phase', required=True)
+    c = subs.add_parser('check-env', help='list the Python packages, programs and launcher found')
+    c.add_argument('--launcher', default=None, help='Dynemol launcher script (default: $DYNEMOL_AGENT_LAUNCHER)')
     p = subs.add_parser('prepare')
     p.add_argument('--smiles', help='Mode 1: SMILES of one neutral molecule (RDKit -> GAFF2 via AmberTools)')
     p.add_argument('--output', required=True, type=Path)
@@ -868,6 +870,9 @@ def _mode2_kwargs(parser, a, tolerance, seed):
 
 
 def _dispatch(parser, a):
+    if a.phase == 'check-env':
+        from .check_env import check_environment
+        sys.exit(1 if check_environment(a.launcher) else 0)
     if a.phase == 'run-all':
         from .relax_internal_T import InternalTSettings
         try:

@@ -1,7 +1,7 @@
 """Run preflight against a prepared directory; no Dynemol execution."""
 import argparse
 from pathlib import Path
-from tools.card_validation import validate_card
+from dynemol_agent.card_validation import validate_card
 
 
 def main():

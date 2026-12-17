@@ -10,7 +10,7 @@ molecular thermostat); only timing and coupling change between phases.
               screened on its own 10 ps window and compared with the last
               thermalization window; reported, never acted on automatically
 
-Screening uses tools.equilibration (five equal blocks: mean error, drift and
+Screening uses dynemol_agent.equilibration (five equal blocks: mean error, drift and
 2 x block standard error for COM and internal temperature, pressure, density
 and potential-energy drift). Targets come from the card. Passing is an
 operational screen, not a proof of equilibrium.

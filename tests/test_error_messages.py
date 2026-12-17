@@ -5,8 +5,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from tools.errors import AgentError
-from tools.liquid_workflow import check_single_molecule_pdb, known_override, prepare
+from dynemol_agent.errors import AgentError
+from dynemol_agent.liquid_workflow import check_single_molecule_pdb, known_override, prepare
 
 ROOT = Path(__file__).resolve().parents[1]
 GOOD = ('HETATM    1  O1  WAT     1       0.000   0.000   0.000  1.00  0.00           O\n'
@@ -78,7 +78,7 @@ class TestMessages(unittest.TestCase):
 
     def test_cli_prints_one_block_without_traceback(self):
         out = self.d/'run'
-        cmd = [sys.executable, '-m', 'tools.liquid_workflow', 'prepare', '--smiles', 'O',
+        cmd = [sys.executable, '-m', 'dynemol_agent.liquid_workflow', 'prepare', '--smiles', 'O',
                '--output', str(out), '--residue', 'wat', '--density', '1', '--count', '300']
         r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(r.returncode, 2)

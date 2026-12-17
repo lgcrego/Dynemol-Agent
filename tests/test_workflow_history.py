@@ -2,7 +2,7 @@
 """Test persistent workflow history."""
 
 from pathlib import Path
-from tools.workflow_history import (
+from dynemol_agent.workflow_history import (
     save_history,
     load_history,
     timestamp

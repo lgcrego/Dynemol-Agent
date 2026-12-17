@@ -41,3 +41,6 @@ dist/
 # Old location of RDKit molecule templates (now written inside each run)
 /molecules/
 /inpts[0-9]*/
+
+# Local runs
+/runs/

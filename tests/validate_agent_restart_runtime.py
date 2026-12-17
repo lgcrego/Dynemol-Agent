@@ -6,10 +6,10 @@ It never modifies the source simulation or existing destination directories.
 import argparse
 from pathlib import Path
 
-from tools.continuation import prepare_continuation
-from tools.dynemol import (run, COORDS_INPUT, COORDS_OUTPUT,
+from dynemol_agent.continuation import prepare_continuation
+from dynemol_agent.dynemol import (run, COORDS_INPUT, COORDS_OUTPUT,
                            requires_coordinate_restart, inspect_coordinate_restart)
-from tools.run_validation import check_run
+from dynemol_agent.run_validation import check_run
 
 
 def main():

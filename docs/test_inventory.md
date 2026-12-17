@@ -1,7 +1,7 @@
 # Test inventory
 
 All paths are under `tests/`. Unit tests are discovered automatically
-(`python3 -m unittest discover -s tests -p 'test*.py'`, 155 tests); the scripts in the
+(`python3 -m unittest discover -s tests -p 'test*.py'`, 158 tests); the scripts in the
 other groups are run explicitly. Dataset-dependent scripts need archived simulation data,
 and scientific validation needs the local Dynemol environment. Tests removed in the
 December 2026 cleanup (Kalman filter, adaptive and multiscale controllers, interventions,
@@ -13,6 +13,7 @@ replay) are available at the git tag `pre-cleanup`.
 |---|---|
 | `test_agent_restart.py` | binary coordinate restart metadata and validation |
 | `test_charge_normalization.py` | MOL2 charge normalization |
+| `test_check_env.py` | `dynemol-agent check-env`: packages, programs and launcher found or missing |
 | `test_error_messages.py` | failure messages: PDB checks, existing output, override lookup, CLI block without traceback |
 | `test_frcmod_diagnostics.py` | supplementary frcmod handling and diagnostics |
 | `test_improper_export.py` | Amber improper export to Dynemol format (real ParmEd test skipped without ParmEd) |
@@ -25,7 +26,7 @@ replay) are available at the git tag `pre-cleanup`.
 | `test_production_input.py` | production input: written only after a passed check, final instant, element fields, box, never overwrites |
 | `test_relax_internal_T.py` | internal-temperature reset, warm start, wiring into `relax` |
 | `test_rolling_assessment.py` | trailing-window screening across segments |
-| `test_run_all.py` | `run-all` phase order, resume and stop behaviour |
+| `test_run_all.py` | `run-all` phase order, resume and stop behaviour; same SMILES on resume; launcher required before any work |
 | `test_thermalization.py` | pilot, extensions, budget, production check (internal T judged with the window: 30 ps mean, jump guard, drift) |
 | `test_thermal_groups.py` | DWFF water mixed with ordinary molecules: thermal groups (water atoms as groups) in topology, warm start, internal-T reassignment (water untouched), metadata `thermal_groups`, rolling window; pure DWFF has no internal motion |
 

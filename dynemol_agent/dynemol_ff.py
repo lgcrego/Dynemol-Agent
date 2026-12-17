@@ -5,7 +5,7 @@ import parmed as pmd
 try:
     from .errors import AgentError
 except ImportError:          # loaded as a standalone module (tests)
-    from tools.errors import AgentError
+    from dynemol_agent.errors import AgentError
 
 
 def _gaff_improper_order(values):

@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import json
 import shutil
 import numpy as np
-from tools.visualization import collect_stages, generate_figures
+from dynemol_agent.visualization import collect_stages, generate_figures
 
 
 def main():

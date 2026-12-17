@@ -7,13 +7,13 @@ import json
 from pathlib import Path
 import numpy as np
 
-from tools.continuation import prepare_continuation, _read_card, _real
-from tools.dynemol import (prepare_run, run, COORDS_INPUT, COORDS_OUTPUT,
+from dynemol_agent.continuation import prepare_continuation, _read_card, _real
+from dynemol_agent.dynemol import (prepare_run, run, COORDS_INPUT, COORDS_OUTPUT,
                            agent_input_mode, inspect_coordinate_restart,
                            requires_coordinate_restart)
-from tools.run_validation import check_run
-from tools.analysis import read_series, read_mm_log, NUCLEAR, THERMO
-from tools.thermal import read_thermal_metadata, calculate_kinetic_temperatures
+from dynemol_agent.run_validation import check_run
+from dynemol_agent.analysis import read_series, read_mm_log, NUCLEAR, THERMO
+from dynemol_agent.thermal import read_thermal_metadata, calculate_kinetic_temperatures
 
 DT_FS = .2
 HALF = 25000

@@ -2,8 +2,8 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import numpy as np
-from tools.equilibration import assess_run
-from tools.thermal import KB_EV
+from dynemol_agent.equilibration import assess_run
+from dynemol_agent.thermal import KB_EV
 
 
 def fixture(root, kind='molecular', internal=300., samples=200, frozen=False,

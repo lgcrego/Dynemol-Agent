@@ -4,9 +4,9 @@
 from pathlib import Path
 import numpy as np
 
-from tools.analysis import read_series, NUCLEAR
+from dynemol_agent.analysis import read_series, NUCLEAR
 
-from tools.thermal import (
+from dynemol_agent.thermal import (
     read_thermal_metadata,
     calculate_kinetic_temperatures,
     KB_EV

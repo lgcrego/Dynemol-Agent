@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import shutil
 
-from tools.analysis import summarize_stage
+from dynemol_agent.analysis import summarize_stage
 
 
 def main():

@@ -1,6 +1,6 @@
 """Print an equilibration assessment for a completed simulation stage."""
 import argparse
-from tools.equilibration import assess_run
+from dynemol_agent.equilibration import assess_run
 
 
 def main():
