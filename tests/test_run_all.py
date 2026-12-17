@@ -12,6 +12,8 @@ class RunAllTests(unittest.TestCase):
     def setUp(self):
         self.tmp = TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)/'run'
+        self.launcher = Path(self.tmp.name)/'launcher.sh'
+        self.launcher.write_text('#!/bin/bash\n')
         self.calls = []
         self.kwargs = dict(smiles='Clc1ccccc1', residue='CLB', count=100, density=1.098,
                            temperature=300., pressure=1., tolerance=2., seed=12345,
@@ -52,7 +54,16 @@ class RunAllTests(unittest.TestCase):
              patch.object(lw, 'thermalize', side_effect=self.thermalize), \
              patch.object(lw, 'load_preparation', side_effect=lambda r: self.manifest), \
              patch('tools.smiles_to_pdb.canonical_smiles', side_effect=lambda smi: smi):
-            return lw.run_all(self.root, **kw)
+            return lw.run_all(self.root, **{'launcher': self.launcher, **kw})
+
+    def test_missing_launcher_fails_before_any_work(self):
+        from tools.errors import AgentError
+        with patch.dict('os.environ', {}, clear=True), self.assertRaisesRegex(AgentError, 'launcher'):
+            self.run_pipeline(prepare_kwargs=self.kwargs, launcher=None)
+        self.assertEqual(self.calls, [])
+        with patch.dict('os.environ', {'DYNEMOL_AGENT_LAUNCHER': str(self.launcher)}):
+            self.run_pipeline(prepare_kwargs=self.kwargs, launcher=None, stop_after='relax')
+        self.assertEqual(self.calls, ['prepare', 'relax'])
 
     def test_resume_refuses_another_molecule(self):
         self.run_pipeline(prepare_kwargs=self.kwargs, stop_after='prepare')

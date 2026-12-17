@@ -17,7 +17,7 @@ def main():
     parser.add_argument('--restart-from', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--forcefield', nargs='+', default=['input.prm', 'ACN.psf'])
-    parser.add_argument('--launcher', default='~/bin/run-SN.sh')
+    parser.add_argument('--launcher', default=None)
     args = parser.parse_args()
     source = args.restart_from.expanduser().resolve(strict=True)
     output = args.output.expanduser().resolve()

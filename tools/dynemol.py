@@ -129,11 +129,29 @@ def agent_input_mode(root):
     return mode
 
 
+LAUNCHER_ENV = 'DYNEMOL_AGENT_LAUNCHER'
+
+
+def resolve_launcher(launcher=None):
+    """The launcher script: the given path, else $DYNEMOL_AGENT_LAUNCHER; AgentError if neither."""
+    from .errors import AgentError
+    value = launcher or os.environ.get(LAUNCHER_ENV)
+    if not value:
+        raise AgentError('No Dynemol launcher given.', stage='launcher',
+                         fix=f'give --launcher PATH or export {LAUNCHER_ENV}=PATH '
+                             '(examples/launcher/run-dynemol.sh is a template).')
+    path = Path(value).expanduser()
+    if not path.is_file():
+        raise AgentError('The Dynemol launcher script does not exist.', stage='launcher', where=path,
+                         fix=f'check --launcher or {LAUNCHER_ENV}.')
+    return path.resolve()
+
+
 def _execute(workdir, launcher, mode):
     workdir = Path(workdir).expanduser().resolve(strict=True)
-    launcher = Path(launcher).expanduser().resolve(strict=True)
-    if not workdir.is_dir() or not launcher.is_file():
-        raise ValueError('Expected a simulation directory and launcher file')
+    launcher = resolve_launcher(launcher)
+    if not workdir.is_dir():
+        raise ValueError('Expected a simulation directory')
     for name in ('card.inpt', 'input.pdb'):
         if not (workdir / name).is_file():
             raise FileNotFoundError(workdir / name)
@@ -161,12 +179,12 @@ def _execute(workdir, launcher, mode):
     return log
 
 
-def preview(workdir, launcher='~/bin/run-SN.sh'):
+def preview(workdir, launcher=None):
     """Run the launcher in preview mode; return the captured console log."""
     return _execute(workdir, launcher, 'preview')
 
 
-def run(workdir, launcher='~/bin/run-SN.sh'):
+def run(workdir, launcher=None):
     """Start a fresh simulation; zero exit status is not scientific validation."""
     return _execute(workdir, launcher, 'run')
 

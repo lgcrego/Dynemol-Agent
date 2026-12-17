@@ -158,7 +158,7 @@ def main():
     p.add_argument('--restart-from',type=Path,required=True)
     p.add_argument('--output',type=Path,required=True)
     p.add_argument('--forcefield',nargs='+',default=['input.prm','ACN.psf'])
-    p.add_argument('--launcher',default='~/bin/run-SN.sh')
+    p.add_argument('--launcher',default=None)
     args=p.parse_args()
     source=args.restart_from.expanduser().resolve(strict=True)
     root=args.output.expanduser().resolve()

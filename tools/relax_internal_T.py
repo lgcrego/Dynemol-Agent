@@ -336,7 +336,7 @@ def _tail_internal(analysis):
     return float(value)
 
 
-def run_relax_internal_T(source, output, forcefield_names, *, launcher='~/bin/run-SN.sh',
+def run_relax_internal_T(source, output, forcefield_names, *, launcher=None,
                settings=InternalTSettings(), dry_run=False):
     """Run reassignment cycles from `source` into `output`; stop within tolerance.
 
@@ -447,7 +447,7 @@ def main():
     p.add_argument('--source', required=True, type=Path, help='Completed agent run (binary endpoint)')
     p.add_argument('--output', required=True, type=Path)
     p.add_argument('--forcefield', nargs='+', required=True)
-    p.add_argument('--launcher', default='~/bin/run-SN.sh')
+    p.add_argument('--launcher', default=None, help='Dynemol launcher script (default: $DYNEMOL_AGENT_LAUNCHER)')
     p.add_argument('--temperature', type=float, default=300.)
     p.add_argument('--cycle-ps', type=float, default=.5)
     p.add_argument('--max-cycles', type=int, default=10)

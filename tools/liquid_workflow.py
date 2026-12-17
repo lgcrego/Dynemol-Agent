@@ -574,7 +574,7 @@ def _phase_state(root, phase):
     return 'done'
 
 
-def run_all(root, *, launcher='~/bin/run-SN.sh', prepare_kwargs=None, internal_settings=None,
+def run_all(root, *, launcher=None, prepare_kwargs=None, internal_settings=None,
             skip_internal_T=False, stop_after=None, warm_start=True, production_check=True,
             thermal_settings=None):
     """Run prepare -> relax -> relax-internal-T -> thermalize, skipping finished phases.
@@ -585,6 +585,9 @@ def run_all(root, *, launcher='~/bin/run-SN.sh', prepare_kwargs=None, internal_s
     root = Path(root).expanduser().resolve()
     if stop_after is not None and stop_after not in PHASES:
         raise ValueError(f'stop_after must be one of {PHASES}')
+    if stop_after != 'prepare':
+        from .dynemol import resolve_launcher
+        launcher = resolve_launcher(launcher)        # fail before any work, not after preparation
     log_path = root/'pipeline.json'
     log = json.loads(log_path.read_text()) if log_path.is_file() else []
 
@@ -742,7 +745,7 @@ def main():
     for phase in ('relax', 'relax-internal-T', 'thermalize'):
         q = subs.add_parser(phase)
         q.add_argument('--output', required=True, type=Path)
-        q.add_argument('--launcher', default='~/bin/run-SN.sh')
+        q.add_argument('--launcher', default=None, help='Dynemol launcher script (default: $DYNEMOL_AGENT_LAUNCHER)')
         if phase == 'relax':
             q.add_argument('--no-warm-start', action='store_true',
                            help='let Dynemol generate stage_01 velocities')
@@ -764,7 +767,7 @@ def main():
                         help='repeat the 10 ps production check from the thermalized state '
                              '(production_check_NN), optionally with new electrostatics')
     q.add_argument('--output', required=True, type=Path)
-    q.add_argument('--launcher', default='~/bin/run-SN.sh')
+    q.add_argument('--launcher', default=None, help='Dynemol launcher script (default: $DYNEMOL_AGENT_LAUNCHER)')
     q.add_argument('--cutoff', type=float, help='cutoff_radius in A for the check and production')
     q.add_argument('--damping-wolf', type=float, help='damping_Wolf in 1/A for the check and production')
     q.add_argument('--extend', type=float, default=0., metavar='PS',
@@ -772,7 +775,7 @@ def main():
                         'screen the window again, then check from the new end')
     r = subs.add_parser('run-all', help='prepare, relax, relax-internal-T and thermalize in one command')
     r.add_argument('--output', required=True, type=Path)
-    r.add_argument('--launcher', default='~/bin/run-SN.sh')
+    r.add_argument('--launcher', default=None, help='Dynemol launcher script (default: $DYNEMOL_AGENT_LAUNCHER)')
     r.add_argument('--smiles', help='Mode 1: SMILES of one neutral molecule; required unless RUN is prepared')
     r.add_argument('--residue')
     r.add_argument('--count', type=int, default=100)

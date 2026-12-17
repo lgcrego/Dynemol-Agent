@@ -37,7 +37,7 @@ def print_thermal_summary(analysis):
 
 
 def run_workflow(workdir, structure, forcefield_files, card_template, protocol,
-                 *, system_kind=None, launcher='~/bin/run-SN.sh', initial_velocities=None):
+                 *, system_kind=None, launcher=None, initial_velocities=None):
     """Execute a predefined sequence of MD stages, saving status changes.
 
     `initial_velocities`: optional velocity_MM.inpt for the first stage (read_velocities=true).

@@ -286,7 +286,7 @@ def _setup(source, forcefield_names):
     return T, P, n_molecules, names
 
 
-def run_thermalization(source, output, forcefield_names, *, launcher='~/bin/run-SN.sh',
+def run_thermalization(source, output, forcefield_names, *, launcher=None,
                        settings=Settings(), dry_run=False):
     """Thermalize from a completed binary endpoint into `output` (must not exist)."""
     source = Path(source).expanduser().resolve(strict=True)
@@ -415,7 +415,7 @@ def _seed_window(rolling, history, n_molecules, T, P):
         rolling.append(times, values, stage)
 
 
-def run_production_check(thermalization_dir, *, launcher='~/bin/run-SN.sh', regime=Settings().check,
+def run_production_check(thermalization_dir, *, launcher=None, regime=Settings().check,
                          updates=None, extend_ps=0.):
     """Repeat the production check from the thermalized state, as production_check_NN.
 
