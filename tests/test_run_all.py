@@ -13,10 +13,11 @@ class RunAllTests(unittest.TestCase):
         self.tmp = TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)/'run'
         self.calls = []
-        self.kwargs = dict(source=Path('mol.pdb'), residue='CLB', count=100, density=1.098,
+        self.kwargs = dict(smiles='Clc1ccccc1', residue='CLB', count=100, density=1.098,
                            temperature=300., pressure=1., tolerance=2., seed=12345,
                            expected_formula=None, frcmods=[])
         self.manifest = dict(residue='CLB', count=100, reference_density_g_cm3=1.098,
+                             canonical_smiles='Clc1ccccc1',
                              temperature_K=300.)
 
     # fake phases create the markers that _phase_state looks for
@@ -49,8 +50,14 @@ class RunAllTests(unittest.TestCase):
              patch.object(lw, 'relax', side_effect=self.relax), \
              patch.object(lw, 'relax_internal_t', side_effect=self.internal), \
              patch.object(lw, 'thermalize', side_effect=self.thermalize), \
-             patch.object(lw, 'load_preparation', side_effect=lambda r: self.manifest):
+             patch.object(lw, 'load_preparation', side_effect=lambda r: self.manifest), \
+             patch('tools.smiles_to_pdb.canonical_smiles', side_effect=lambda smi: smi):
             return lw.run_all(self.root, **kw)
+
+    def test_resume_refuses_another_molecule(self):
+        self.run_pipeline(prepare_kwargs=self.kwargs, stop_after='prepare')
+        with self.assertRaisesRegex(ValueError, 'differs'):
+            self.run_pipeline(prepare_kwargs=dict(self.kwargs, smiles='Brc1ccccc1'))
 
     def test_full_sequence_and_summary(self):
         s = self.run_pipeline(prepare_kwargs=self.kwargs)

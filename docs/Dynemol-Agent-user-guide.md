@@ -124,23 +124,23 @@ The v0.1.0 original and fresh-clone environments both reported 114 passing tests
 | `tools/` | 18 Python modules implementing preparation, execution, analysis and control |
 | `tests/` | Regression tests and explicit scientific validation scripts |
 | `tests/fixtures/` | Reference topologies and coordinates, including CLB impropers |
-| `molecules/` | Molecular inputs (ACN, BNZ, BUT, CLB, CYH, DMS, ETO, GOL, WAT), selected SDFs and DMS parameter override |
+| `overrides/` | Validated supplementary GAFF2 parameters (`DMS.frcmod` for DMSO), suggested by name when needed |
 | `docs/` | Engine guide, protocol notes and known issues |
 | `requirements.txt` | Verified Python dependencies |
 | `simulations/` | Local generated simulation directories; excluded from Git |
 
-Historical scripts were archived outside the active repository. The tracked WAT structure does not imply support for autonomous dissociative-water preparation. The neutral GAFF2 liquid workflow has a narrower scope than the engine.
+Historical scripts were archived outside the active repository. The neutral GAFF2 liquid workflow (Mode 1) has a narrower scope than the engine; mixtures, ions, water models and other published force fields go through Mode 2.
 
 ## 4. Quick start: chlorobenzene
 
-The following commands reproduce the intended standard workflow for a **new** chlorobenzene system (100 molecules, 300 K, 1 atm, initial reference density 1.098 g/cm³). Use a fresh directory; do not overwrite Test 41 or a running simulation. The example uses the shipped PDB and default launcher. It is a source-checked command sequence, not a newly executed end-to-end benchmark.
+The following commands run the standard workflow for a **new** chlorobenzene system (100 molecules, 300 K, 1 atm, initial reference density 1.098 g/cm³) from its SMILES. Use a fresh directory; preparation never overwrites a run.
 
 ```bash
 RUN=simulations/clb_tutorial
 LAUNCHER="$HOME/bin/run-SN.sh"
 mkdir -p simulations
 python3 -m tools.liquid_workflow prepare \
-    --molecule molecules/CLB.pdb --residue CLB --formula C6H5Cl \
+    --smiles 'Clc1ccccc1' --residue CLB --formula C6H5Cl \
     --count 100 --density 1.098 --temperature 300 --pressure 1 \
     --output "$RUN"
 ```
@@ -185,35 +185,28 @@ ls "$RUN/production_input"       # present only if the production check passed (
 ```bash
 set -o pipefail
 python3 -u -m tools.liquid_workflow run-all \
-    --molecule molecules/CLB.pdb --residue CLB --formula C6H5Cl \
+    --smiles 'Clc1ccccc1' --residue CLB --formula C6H5Cl \
     --count 100 --density 1.098 --output "$RUN" \
     --launcher "$LAUNCHER" 2>&1 | tee "$RUN.run-all.log"
 ```
 
-Rerunning the same command resumes: finished phases are skipped (an existing preparation must match `--residue`, `--count` and `--density`; the preparation arguments may then be omitted), while a phase directory left unfinished by a failure or interruption stops the pipeline with a message instead of being overwritten. `--stop-after {prepare,relax,relax-internal-T}` pauses for inspection; `--skip-relax-internal-T` thermalizes directly from `stage_04_stabilize`; `--no-warm-start` lets Dynemol generate the stage_01 velocities. Packing options are `--packing-tolerance`/`--packing-seed`; reset options are `--cycle-ps`, `--max-cycles`, `--internal-tolerance` and `--internal-seed`. The command ends with a summary of MD time per phase, the thermalization decision and the production input directory (§7.4), if written. The step-by-step commands above remain available and are preferable when each phase must be reviewed before the next starts.
+Rerunning the same command resumes: finished phases are skipped (an existing preparation must match `--smiles` (compared as canonical SMILES), `--residue`, `--count` and `--density`; the preparation arguments may then be omitted), while a phase directory left unfinished by a failure or interruption stops the pipeline with a message instead of being overwritten. `--stop-after {prepare,relax,relax-internal-T}` pauses for inspection; `--skip-relax-internal-T` thermalizes directly from `stage_04_stabilize`; `--no-warm-start` lets Dynemol generate the stage_01 velocities. Packing options are `--packing-tolerance`/`--packing-seed`; reset options are `--cycle-ps`, `--max-cycles`, `--internal-tolerance` and `--internal-seed`. The command ends with a summary of MD time per phase, the thermalization decision and the production input directory (§7.4), if written. The step-by-step commands above remain available and are preferable when each phase must be reviewed before the next starts.
 
 Observed with this sequence (rigid-molecule barostat, warm start not yet in use): chlorobenzene, cyclohexane and DMSO (Tests 44–46) all passed screening at the end of the 20 ps pilot, with 38.5–40.5 ps of MD in total.
 
 ## 5. Molecular preparation and force fields
 
-### 5.1 Structure requirements
+### 5.1 Mode 1 input: SMILES
 
-Supply a single neutral molecular residue with explicit hydrogen atoms and element columns, appropriate bonding and chemically reasonable geometry. Use a three-character uppercase residue identifier beginning with a letter and followed by two uppercase letters or digits, not `HOH` (reserved for a specialized water representation). Check connectivity, stereochemistry and charge independently. The liquid preparation routine uses GAFF2, AM1-BCC charges, net charge zero and multiplicity one. Charged species, radicals, mixtures and solutions, and published models such as TIP3P water, use Mode 2 (§5.6).
+Mode 1 starts from the SMILES of one neutral, connected molecule (`--smiles`, quoted in the shell). Use a three-character uppercase residue identifier beginning with a letter and followed by two uppercase letters or digits, not `HOH` (reserved for Dynemol's dissociative water). Check stereochemistry and the intended tautomer/protonation state in the SMILES itself. The preparation uses GAFF2, AM1-BCC charges, net charge zero and multiplicity one. Charged species, radicals, mixtures and solutions, user-supplied structures, and published models such as TIP3P water use Mode 2 (§5.6).
 
-Structure generation from SMILES (RDKit):
-
-```bash
-python3 -m tools.smiles_to_pdb --smiles 'CCO' --residue ETO \
-    --output simulations/generated_molecules --seed 12345
-```
-
-This creates PDB and SDF files with explicit hydrogen atoms using ETKDGv3 embedding and MMFF94 optimization. It validates connectivity and refuses to overwrite existing outputs. MMFF94 here is for initial geometry, not the GAFF2 MD force field.
+Inside `prepare`, RDKit adds explicit hydrogens, embeds the molecule (ETKDGv3, seeded by `--seed`) and optimizes it with MMFF94; the PDB and SDF are written to `RUN/templates/`, the canonical SMILES, RDKit version and method are recorded in `preparation.json`, and the console shows one line such as `CLB  from SMILES: C6H5Cl, Clc1ccccc1, ETKDGv3 + MMFF94`. MMFF94 only provides the starting geometry; the MD force field is GAFF2. An unreadable SMILES, several fragments, a formal charge, or a failed embedding/optimization stops before AmberTools runs.
 
 ### 5.2 Preparation command reference
 
 | Option | Meaning / default |
 |---|---|
-| `--molecule` | Required single-molecule PDB path |
+| `--smiles` | Required SMILES of one neutral molecule |
 | `--output` | Required new simulation directory |
 | `--residue` | Required residue identifier |
 | `--density` | Required starting density in g/cm³ |
@@ -221,8 +214,8 @@ This creates PDB and SDF files with explicit hydrogen atoms using ETKDGv3 embedd
 | `--temperature` | K; 300 |
 | `--pressure` | atm; 1 |
 | `--tolerance` | Minimum intermolecular packing separation in Å; 2 |
-| `--seed` | Packmol seed; 12345 |
-| `--formula` | Optional composition check (e.g. `C6H5Cl`) |
+| `--seed` | RDKit embedding and Packmol seed; 12345 |
+| `--formula` | Optional composition check of the SMILES (e.g. `C6H5Cl`) |
 | `--frcmod` | Explicit supplementary parameters; repeat in load order |
 | `--cutoff` | `cutoff_radius` in Å (Mode 1 and Mode 2); 10 |
 | `--damping-wolf` | `damping_Wolf` (Wolf damping α) in 1/Å (Mode 1 and Mode 2); 0.25 |
@@ -233,7 +226,7 @@ Temperature and pressure are written to the card and used as screening targets; 
 
 ### 5.3 Parameterization sequence
 
-1. Sanitize the single-molecule PDB for Antechamber (element symbols and atom names must not be confused with GAFF types).
+1. Build the starting geometry from SMILES (RDKit, §5.1) and sanitize it for Antechamber (element symbols and atom names must not be confused with GAFF types).
 2. Generate GAFF2 MOL2 and supplementary parameters using Antechamber and parmchk2. The charge-normalization routine corrects small numerical net-charge residuals and records the operation; it is not a substitute for valid electronic-state specification.
 3. Load GAFF2, the generated frcmod, and explicit user overrides in LEaP; produce Amber prmtop/inpcrd. Inspect warnings even when LEaP reports zero errors. `ATTN` parameter flags stop preparation.
 4. Read topology using ParmEd; validate composition, masses, charge, residue identity and atom count. Export Dynemol PSF, PRM and a typed PDB template.
@@ -245,9 +238,9 @@ Temperature and pressure are written to the card and used as screening targets; 
 For a molecule requiring independently validated additional parameters, use the repeatable `--frcmod` option. For example, a fresh DMSO preparation can use:
 
 ```bash
-python3 -m tools.liquid_workflow prepare --molecule molecules/DMS.pdb \
+python3 -m tools.liquid_workflow prepare --smiles 'CS(C)=O' \
     --residue DMS --formula C2H6OS --density 1.0955 \
-    --frcmod molecules/DMS.frcmod --output simulations/dms_tutorial
+    --frcmod overrides/DMS.frcmod --output simulations/dms_tutorial
 ```
 
 The override is copied into the run and hashed; the agent does not invent parameters to resolve conflicts. Conflicting bonded parameters for identical canonical atom types cannot be represented in the existing type-based Dynemol mapping. Inspect the original topology and parameter provenance instead of silently averaging terms or disabling validation.
@@ -268,7 +261,7 @@ dynemol-agent run-all --dynemol-ff FFDIR \
     --launcher "$LAUNCHER" 2>&1 | tee RUN.run-all.log
 ```
 
-`prepare` takes the same options. `--component RES [PDB] COUNT` is repeated once per species, in the order the species appear in `input.pdb` and in the card. `--center RES` fixes a component with count 1 at the box centre (Packmol `center`/`fixed`), for example a solute. `--density` is the density of the whole system and sets the cubic box. `--molecule`, `--residue`, `--frcmod` and `--formula` belong to Mode 1 and are rejected with `--dynemol-ff`.
+`prepare` takes the same options. `--component RES [PDB] COUNT` is repeated once per species, in the order the species appear in `input.pdb` and in the card. `--center RES` fixes a component with count 1 at the box centre (Packmol `center`/`fixed`), for example a solute. `--density` is the density of the whole system and sets the cubic box. `--smiles`, `--residue`, `--frcmod` and `--formula` belong to Mode 1 and are rejected with `--dynemol-ff`.
 
 **Structure requirements.** Each PDB holds one molecule in fixed PDB columns, with the atoms in the order of its PSF. Every atom record carries its atom type in columns 13–16 (the PSF type) and its chemical symbol in columns 77–78. Coordinates are read from columns 31–54. Extra fields after column 78 are ignored.
 
@@ -647,13 +640,13 @@ PREPARE FAILED [input_structure]
 3 of 3 atom records have no chemical symbol (PDB columns 77-78).
   line 4: HETATM    1 HW   WAT     1       9.626   6.787  12.673
   ...
-Where: molecules/WAT.pdb
-Fix:   generate the structure from SMILES: python -m tools.smiles_to_pdb ...
+Where: inpts/WAT.pdb
+Fix:   give a PDB with atom types in columns 13-16 and chemical symbols in 77-78, or let the agent build the molecule: --component RES COUNT (from its PSF)
 ```
 
 The bracket names the stage (`input`, `input_structure`, `parameterization`, `topology`, `composition`, `box`, `forcefield_export`, `prepare_dynemol`). Add `--debug` after the subcommand to see the traceback. Unexpected errors (program defects) always show their traceback. A failed preparation also writes `preparation_failure.json` when it reaches the force-field export.
 
-When the export finds conflicting parameters and the repository holds a validated override for that residue name (`molecules/RES.frcmod`, e.g. `DMS.frcmod` for DMSO), the message names it. The override is never applied automatically: pass it with `--frcmod` in a fresh `--output`.
+When the export finds conflicting parameters and the repository holds a validated override for that residue name (`overrides/RES.frcmod`, e.g. `DMS.frcmod` for DMSO), the message names it. The override is never applied automatically: pass it with `--frcmod` in a fresh `--output`.
 
 ### 12.3 Troubleshooting table
 

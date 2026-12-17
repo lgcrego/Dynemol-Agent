@@ -128,7 +128,7 @@ class ComponentOption(unittest.TestCase):
         from tools.liquid_workflow import _mode2_kwargs
         parser = argparse.ArgumentParser()
         a = argparse.Namespace(dynemol_ff=Path('ff'), component=[['ACN', '200'], ['WAT', 'W.pdb', '200']],
-                               center=None, dwff_type=None, density=.85, molecule=None, residue=None,
+                               center=None, dwff_type=None, density=.85, smiles=None, residue=None,
                                frcmod=[], formula=None, temperature=300., pressure=1., cutoff=10.,
                                damping_wolf=.25, structure=None)
         kw = _mode2_kwargs(parser, a, 2., 1)

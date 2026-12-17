@@ -20,11 +20,6 @@ class TestLiquidWorkflow(unittest.TestCase):
         with self.assertRaises(ValueError):
             box_length(100, 92.094, 0)
 
-    def test_seed(self):
-        seed = Path(__file__).resolve().parents[1]/'molecules/GOL.pdb'
-        self.assertEqual(Counter(a[76:78].strip() for a in atom_records(seed)),
-                         {'C': 3, 'H': 8, 'O': 3})
-
     def make_packing(self, root, *, reverse=False, close=False):
         template = root/'GOL.pdb'
         template.write_text('\n'.join([record(1,'C3','C',1,1.),record(2,'OH','O',1,2.),'END'])+'\n')

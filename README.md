@@ -10,7 +10,7 @@ See the [comprehensive Dynemol-Agent User Guide](docs/Dynemol-Agent-user-guide.m
 
 - `tools/`: molecular packing and GAFF parameterization, force-field export, simulation preparation and execution, binary continuation, workflow history, physical and statistical analysis, and thermalization with fixed extensions and a production-coupling check.
 - `tests/`: offline unit and regression tests, dataset-dependent diagnostics and scientific runtime validation scripts. `tests/fixtures/clb_impropers/` contains the AMBER reference topology and coordinates.
-- `molecules/`: molecular templates and supplementary parameters, including the DMS override.
+- `overrides/`: validated supplementary GAFF2 parameters (DMSO).
 - `docs/`: engine guide, protocol, known issues and force-field notes.
 
 Experimental tools, replay data, development notes and the former Kalman/adaptive thermalization controllers removed in the December 2026 cleanup remain available at the git tag `pre-cleanup`.
@@ -42,7 +42,7 @@ Run from the repository root, using a new simulation directory:
 
 ```bash
 OPENBLAS_NUM_THREADS=1 python -m tools.liquid_workflow prepare \
-  --molecule molecules/CLB.pdb --residue CLB --formula C6H5Cl \
+  --smiles 'Clc1ccccc1' --residue CLB --formula C6H5Cl \
   --count 100 --density 1.098 --temperature 300 --pressure 1 \
   --output simulations/example_clb
 OPENBLAS_NUM_THREADS=1 python -m tools.liquid_workflow relax \
@@ -61,7 +61,7 @@ rerun, progress is recorded in `RUN/pipeline.json`):
 
 ```bash
 OPENBLAS_NUM_THREADS=1 python -m tools.liquid_workflow run-all \
-  --molecule molecules/CLB.pdb --residue CLB --formula C6H5Cl \
+  --smiles 'Clc1ccccc1' --residue CLB --formula C6H5Cl \
   --count 100 --density 1.098 --output simulations/example_clb 2>&1 | tee run-all.log
 ```
 

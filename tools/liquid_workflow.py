@@ -23,7 +23,7 @@ NA = 6.02214076e23
 DEFAULT_CUTOFF_A = 10.0
 DEFAULT_DAMPING_WOLF = 0.25
 # Validated parameter overrides kept in the repository, keyed by residue name.
-OVERRIDE_LIBRARY = Path(__file__).resolve().parents[1]/'molecules'
+OVERRIDE_LIBRARY = Path(__file__).resolve().parents[1]/'overrides'
 
 
 def box_length(count, mass, density):
@@ -152,8 +152,8 @@ def check_single_molecule_pdb(source, fix_missing_elements=None):
     (columns 77-78).
     """
     stage = 'input_structure'
-    fix_regen = ('generate the structure from SMILES: python -m tools.smiles_to_pdb '
-                 '--smiles "..." --residue RES --output DIR')
+    fix_regen = ('give a PDB with atom types in columns 13-16 and chemical symbols in 77-78, or let '
+                 'the agent build the molecule: --component RES COUNT (from its PSF)')
     numbered = [(i, s) for i, s in enumerate(Path(source).read_text().splitlines(), 1)
                 if s.startswith(('ATOM  ', 'HETATM'))]
     if not numbered:
@@ -202,14 +202,11 @@ def known_override(residue, frcmods):
     return path
 
 
-def prepare(source, output, *, residue, count, density, temperature=300.,
+def prepare(smiles, output, *, residue, count, density, temperature=300.,
             pressure=1., tolerance=2., seed=12345, expected_formula=None, frcmods=(),
             cutoff=DEFAULT_CUTOFF_A, damping=DEFAULT_DAMPING_WOLF):
-    source = Path(source)
-    if not source.is_file():
-        raise AgentError('Molecule file not found.', stage='input', where=source,
-                         fix='check the --molecule path.')
-    source = source.resolve()
+    """Mode 1: one neutral molecule from SMILES -> RDKit -> GAFF2/AM1-BCC -> Dynemol FF -> Packmol."""
+    from .smiles_to_pdb import canonical_smiles, smiles_to_structure
     root = Path(output).resolve()
     if root.exists():
         raise AgentError('The output directory already exists; preparation never overwrites a run.',
@@ -235,7 +232,20 @@ def prepare(source, output, *, residue, count, density, temperature=300.,
             raise AgentError('Parameter override file not found.', stage='input', where=f,
                              fix='check the --frcmod path.')
     frcmods = tuple(Path(f).resolve() for f in frcmods)
+    canonical = canonical_smiles(smiles)          # fails fast, before anything is written
+    root.mkdir(parents=True)
+    built = smiles_to_structure(smiles, residue, root/'templates', seed=seed)
+    source = Path(built['pdb'])
+    print(f'    {residue:<4s} from SMILES: {built["formula"]}, {canonical}, {built["geometry_method"]}',
+          flush=True)
     original = check_single_molecule_pdb(source)
+    if expected_formula is not None:
+        found = Counter(a[76:78].strip().upper() for a in original)
+        if found != Counter(expected_formula):
+            fmt = lambda c: ''.join(f'{e.capitalize()}{n if n > 1 else ""}' for e, n in sorted(c.items()))
+            raise AgentError(f'The SMILES gives {fmt(found)}, but --formula says {fmt(expected_formula)}.',
+                             stage='composition', where=source,
+                             fix='check the SMILES and the --formula value.')
     # Heavy imports only after the cheap input checks have passed.
     from .ambertools import parameterize_molecule, run_command
     from .pdb_utils import prepare_for_antechamber, convert_to_dynemol
@@ -243,7 +253,6 @@ def prepare(source, output, *, residue, count, density, temperature=300.,
     from .packmol import generate_structure
     from .card_validation import validate_card
     import parmed as pmd
-    root.mkdir(parents=True)
     amber = root/'amber'
     amber.mkdir()
     original_elements = Counter(a[76:78].strip().upper() for a in original)
@@ -280,11 +289,6 @@ def prepare(source, output, *, residue, count, density, temperature=300.,
     elements = Counter(pmd.periodic_table.Element[a.atomic_number].upper() for a in topology.atoms)
     if elements != original_elements or len(topology.atoms) != len(original):
         raise ValueError('Element composition changed during parameterization')
-    if expected_formula is not None and elements != Counter(expected_formula):
-        fmt = lambda c: ''.join(f'{e.capitalize()}{n if n > 1 else ""}' for e, n in sorted(c.items()))
-        raise AgentError(f'The molecule is {fmt(elements)}, but --formula says {fmt(expected_formula)}.',
-                         stage='composition', where=source,
-                         fix='check the SMILES or PDB (missing hydrogens?) and the --formula value.')
     if any(not math.isfinite(a.mass) or a.mass <= 0 or not math.isfinite(a.charge) for a in topology.atoms):
         raise ValueError('Invalid atomic mass or charge')
     charge = sum(a.charge for a in topology.atoms)
@@ -341,8 +345,12 @@ def prepare(source, output, *, residue, count, density, temperature=300.,
     if not result.ok:
         raise ValueError('Card validation failed: ' + '; '.join(result.errors))
     files = [structure, card, psf, prm, template, prmtop, inpcrd, mol2, frcmod, leap,
-             amber/'parameter_sources.json'] + [root/e['file'] for e in overrides]
+             amber/'parameter_sources.json', source, Path(built['sdf'])] + [root/e['file'] for e in overrides]
     manifest = dict(residue=residue, count=count, atoms_per_molecule=atoms,
+                    smiles=smiles, canonical_smiles=canonical,
+                    structure_source=dict(method=built['geometry_method'], rdkit_version=built['rdkit_version'],
+                                          seed=built['seed'], pdb='templates/'+source.name,
+                                          sdf='templates/'+Path(built['sdf']).name),
                     elements=dict(elements), mass_g_mol=mass, net_charge=charge,
                     reference_density_g_cm3=density, box_A=box,
                     realized_density_g_cm3=count*mass*1e24/(NA*side**3),
@@ -604,15 +612,17 @@ def run_all(root, *, launcher='~/bin/run-SN.sh', prepare_kwargs=None, internal_s
                     if found != expected:
                         raise ValueError(f'Existing preparation differs from the arguments: {found} != {expected}')
                 elif prepare_kwargs:
+                    from .smiles_to_pdb import canonical_smiles
                     expected = dict(residue=prepare_kwargs['residue'], count=prepare_kwargs['count'],
-                                    reference_density_g_cm3=prepare_kwargs['density'])
+                                    reference_density_g_cm3=prepare_kwargs['density'],
+                                    canonical_smiles=canonical_smiles(prepare_kwargs['smiles']))
                     found = {k: m.get(k) for k in expected}
                     if found != expected:
                         raise ValueError(f'Existing preparation differs from the arguments: {found} != {expected}')
             report.section(f'{phase}: already finished, skipping')
         else:
             if phase == 'prepare' and not prepare_kwargs:
-                raise ValueError('No preparation found: give --molecule, --residue and --density '
+                raise ValueError('No preparation found: give --smiles, --residue and --density '
                                  '(or --dynemol-ff, --component and --density)')
             entry = dict(phase=phase, started_at=_now())
             report.section(phase, entry['started_at'])
@@ -717,7 +727,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest='phase', required=True)
     p = subs.add_parser('prepare')
-    p.add_argument('--molecule', type=Path, help='Mode 1: single-molecule PDB (GAFF2 via AmberTools)')
+    p.add_argument('--smiles', help='Mode 1: SMILES of one neutral molecule (RDKit -> GAFF2 via AmberTools)')
     p.add_argument('--output', required=True, type=Path)
     p.add_argument('--residue', help='Mode 1: residue name')
     p.add_argument('--count', type=int, default=100)
@@ -763,7 +773,7 @@ def main():
     r = subs.add_parser('run-all', help='prepare, relax, relax-internal-T and thermalize in one command')
     r.add_argument('--output', required=True, type=Path)
     r.add_argument('--launcher', default='~/bin/run-SN.sh')
-    r.add_argument('--molecule', type=Path, help='Required unless RUN is already prepared')
+    r.add_argument('--smiles', help='Mode 1: SMILES of one neutral molecule; required unless RUN is prepared')
     r.add_argument('--residue')
     r.add_argument('--count', type=int, default=100)
     r.add_argument('--density', type=float)
@@ -837,8 +847,8 @@ def _mode2_kwargs(parser, a, tolerance, seed):
     elif a.dynemol_ff is None or not a.component or a.density is None:
         parser.error('Mode 2 needs --dynemol-ff, at least one --component and --density '
                      '(or --dynemol-ff and --structure)')
-    if a.molecule is not None or a.residue is not None or a.frcmod or a.formula:
-        parser.error('--molecule/--residue/--frcmod/--formula belong to Mode 1, not --dynemol-ff')
+    if a.smiles is not None or a.residue is not None or a.frcmod or a.formula:
+        parser.error('--smiles/--residue/--frcmod/--formula belong to Mode 1, not --dynemol-ff')
     components = []
     for values in a.component or []:
         if len(values) not in (2, 3):
@@ -862,12 +872,12 @@ def _dispatch(parser, a):
         except ValueError as exc:
             parser.error(str(exc))
         kwargs = _mode2_kwargs(parser, a, a.packing_tolerance, a.packing_seed)
-        given = [a.molecule, a.residue, a.density]
+        given = [a.smiles, a.residue, a.density]
         if kwargs is None and any(v is not None for v in given) and not all(v is not None for v in given):
-            parser.error('--molecule, --residue and --density go together')
-        if kwargs is None and a.molecule is not None:
+            parser.error('--smiles, --residue and --density go together')
+        if kwargs is None and a.smiles is not None:
             kwargs = dict(
-                source=a.molecule, residue=a.residue, count=a.count, density=a.density,
+                smiles=a.smiles, residue=a.residue, count=a.count, density=a.density,
                 temperature=a.temperature, pressure=a.pressure, tolerance=a.packing_tolerance,
                 seed=a.packing_seed, expected_formula=formula, frcmods=a.frcmod,
                 cutoff=a.cutoff, damping=a.damping_wolf)
@@ -884,14 +894,14 @@ def _dispatch(parser, a):
             from .prepare_dynemol import prepare_dynemol
             prepare_dynemol(**kwargs, output=a.output)
             return
-        if a.molecule is None or a.residue is None or a.density is None:
-            parser.error('Mode 1 needs --molecule, --residue and --density '
+        if a.smiles is None or a.residue is None or a.density is None:
+            parser.error('Mode 1 needs --smiles, --residue and --density '
                          '(or use --dynemol-ff with --component or --structure)')
         try:
             formula = parse_formula(a.formula)
         except ValueError as exc:
             parser.error(str(exc))
-        prepare(a.molecule, a.output, residue=a.residue, count=a.count,
+        prepare(a.smiles, a.output, residue=a.residue, count=a.count,
                 density=a.density, temperature=a.temperature, pressure=a.pressure,
                 tolerance=a.tolerance, seed=a.seed, expected_formula=formula, frcmods=a.frcmod,
                 cutoff=a.cutoff, damping=a.damping_wolf)

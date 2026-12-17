@@ -37,7 +37,7 @@ class TestMessages(unittest.TestCase):
         self.assertIn('3 of 3 atom records have no chemical symbol', msg)
         self.assertIn('columns 77-78', msg)
         self.assertIn('line 2: HETATM    1 HW', msg)      # file line numbers, header counted
-        self.assertIn('tools.smiles_to_pdb', msg)
+        self.assertIn('--component RES COUNT', msg)
         self.assertNotIn('hydrogens', msg)
 
     def test_multiple_residues(self):
@@ -62,26 +62,27 @@ class TestMessages(unittest.TestCase):
 
     def test_checks_happen_before_any_directory_is_created(self):
         out = self.d/'run'
-        with self.assertRaises(AgentError):
-            prepare(self.pdb(NO_ELEMENT), out, residue='WAT', count=300, density=1.)
+        for kw in (dict(residue='wat', density=1.), dict(residue='WAT', density=-1.),
+                   dict(residue='HOH', density=1.)):
+            with self.assertRaises(AgentError):
+                prepare('O', out, count=300, **kw)
         self.assertFalse(out.exists())
 
     def test_known_override_lookup(self):
-        lib = ROOT/'molecules'/'DMS.frcmod'
+        lib = ROOT/'overrides'/'DMS.frcmod'
         if not lib.is_file():
-            self.skipTest('molecules/DMS.frcmod not present')
+            self.skipTest('overrides/DMS.frcmod not present')
         self.assertEqual(known_override('DMS', []), lib)
         self.assertIsNone(known_override('DMS', [lib]))     # already supplied
         self.assertIsNone(known_override('ZZZ', []))
 
     def test_cli_prints_one_block_without_traceback(self):
         out = self.d/'run'
-        cmd = [sys.executable, '-m', 'tools.liquid_workflow', 'prepare', '--molecule',
-               str(self.pdb(NO_ELEMENT)), '--output', str(out), '--residue', 'WAT',
-               '--density', '1', '--count', '300']
+        cmd = [sys.executable, '-m', 'tools.liquid_workflow', 'prepare', '--smiles', 'O',
+               '--output', str(out), '--residue', 'wat', '--density', '1', '--count', '300']
         r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(r.returncode, 2)
-        self.assertIn('PREPARE FAILED [input_structure]', r.stderr)
+        self.assertIn('PREPARE FAILED [input]', r.stderr)
         self.assertIn('Fix:', r.stderr)
         self.assertNotIn('Traceback', r.stderr)
         r = subprocess.run(cmd + ['--debug'], cwd=ROOT, capture_output=True, text=True)
