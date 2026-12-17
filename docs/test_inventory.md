@@ -1,7 +1,7 @@
 # Test inventory
 
 All paths are under `tests/`. Unit tests are discovered automatically
-(`python3 -m unittest discover -s tests -p 'test*.py'`, 152 tests); the scripts in the
+(`python3 -m unittest discover -s tests -p 'test*.py'`, 155 tests); the scripts in the
 other groups are run explicitly. Dataset-dependent scripts need archived simulation data,
 and scientific validation needs the local Dynemol environment. Tests removed in the
 December 2026 cleanup (Kalman filter, adaptive and multiscale controllers, interventions,

@@ -283,3 +283,33 @@ class DWFFTests(PrepareDynemolTests.__bases__[0]):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class PrmDuplicates(unittest.TestCase):
+    """An atom type or parameter defined twice with different values stops preparation."""
+    def check(self, extra_nonbonded='', extra_bonds='', extra_dihedrals=''):
+        from tools.prepare_dynemol import read_prm, check_prm_duplicates
+        text = PRM.replace('\nBONDS\n', '\nBONDS\n' + extra_bonds)
+        if 'NONBONDED' in text:
+            text = text.replace('NONBONDED\n', 'NONBONDED\n' + extra_nonbonded, 1)
+        if extra_dihedrals:
+            text = text.replace('\nDIHEDRALS\n', '\nDIHEDRALS\n' + extra_dihedrals)
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/'input.prm'
+            path.write_text(text)
+            check_prm_duplicates(read_prm(path), path)
+
+    def test_conflicting_lj_stops(self):
+        with self.assertRaises(AgentError) as cm:
+            self.check(extra_nonbonded='HW         LJ     0.999000      0.500000     0.000000      0.500000\n')
+        self.assertIn('NONBONDED HW', cm.exception.details[0])
+        self.assertIn('rename the type', cm.exception.fix)
+
+    def test_conflicting_bond_in_reverse_order_stops(self):
+        with self.assertRaisesRegex(AgentError, 'different values'):
+            self.check(extra_bonds='HW     OW      300.00     1.0000\n')
+
+    def test_identical_repeat_is_a_note(self):
+        with patch('builtins.print') as printed:
+            self.check(extra_bonds='OW     HW      450.00     0.9572\n')
+        self.assertIn('identical', printed.call_args[0][0])

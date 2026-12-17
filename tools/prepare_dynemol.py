@@ -82,13 +82,31 @@ def read_psf(path):
     return out
 
 
+def _numbers(tokens):
+    out = []
+    for t in tokens:
+        try:
+            out.append(float(t))
+        except ValueError:
+            pass
+    return tuple(out)
+
+
 def read_prm(path):
-    """Masses, LJ types and bonded type entries of a Dynemol input.prm."""
+    """Masses, LJ types and bonded type entries of a Dynemol input.prm.
+
+    Also records entries defined more than once (`duplicates`: key -> [(line, values)]) for
+    masses, nonbonded types, bonds, angles and special pairs. Dihedrals and impropers may
+    legitimately repeat (several Fourier terms) and are not compared.
+    """
     names = {'ATOMS', 'BONDS', 'ANGLES', 'DIHEDRALS', 'IMPROPERS', 'NONBONDED', 'SPECIALPAIRS'}
     prm = dict(mass={}, lj=set(), bonds=set(), angles=set(), dihedrals=set(), impropers=set(),
                special={})
+    seen = {}
+    def remember(kind, key, number, values):
+        seen.setdefault((kind, key), []).append((number, values))
     section = None
-    for raw in Path(path).read_text().splitlines():
+    for number, raw in enumerate(Path(path).read_text().splitlines(), 1):
         line = raw.split('!', 1)[0].strip()
         if not line:
             continue
@@ -96,6 +114,19 @@ def read_prm(path):
             section = line
             continue
         f = line.split()
+        if section == 'ATOMS' and f[0] == 'MASS' and len(f) >= 4:
+            remember('MASS', f[2].upper(), number, _numbers(f[3:4]))
+        elif section == 'NONBONDED' and len(f) >= 4 and f[1] in ('LJ', 'BUCK'):
+            remember('NONBONDED', f[0].upper(), number, (f[1],) + _numbers(f[2:]))
+        elif section == 'BONDS' and len(f) >= 4:
+            key = tuple(t.upper() for t in f[:2])
+            remember('BONDS', min(key, key[::-1]), number, _numbers(f[2:]))
+        elif section == 'ANGLES' and len(f) >= 5:
+            key = tuple(t.upper() for t in f[:3])
+            remember('ANGLES', min(key, key[::-1]), number, _numbers(f[3:]))
+        elif section == 'SPECIALPAIRS' and len(f) >= 3:
+            remember('SPECIALPAIRS', tuple(sorted(t.upper() for t in f[:2])), number,
+                     (f[2].upper(),) + _numbers(f[3:]))
         if section == 'ATOMS' and f[0] == 'MASS' and len(f) >= 4:
             prm['mass'][f[2].upper()] = float(f[3])
         elif section == 'NONBONDED' and len(f) >= 4 and f[1] in ('LJ', 'BUCK'):
@@ -110,7 +141,32 @@ def read_prm(path):
             prm['impropers'].add(tuple(t.upper() for t in f[:4]))
         elif section == 'SPECIALPAIRS' and len(f) >= 3 and f[2].upper() in ('LJ', 'BUCK', 'DWFF'):
             prm['special'][tuple(sorted(t.upper() for t in f[:2]))] = f[2].upper()
+    prm['duplicates'] = {k: v for k, v in seen.items() if len(v) > 1}
     return prm
+
+
+def check_prm_duplicates(prm, path):
+    """Stop on an entry defined twice with different values; note harmless repeats."""
+    conflicts, repeats = [], []
+    for (kind, key), entries in sorted(prm.get('duplicates', {}).items()):
+        name = '-'.join(key) if isinstance(key, tuple) else key
+        values = {v for _, v in entries}
+        where = ', '.join(f'line {n}' for n, _ in entries)
+        if len(values) > 1:
+            conflicts.append(f'{kind} {name}: ' + '; '.join(
+                f'line {n}: {" ".join(str(x) for x in v)}' for n, v in entries))
+        else:
+            repeats.append(f'{kind} {name} ({where})')
+    if conflicts:
+        raise AgentError(f'input.prm defines {len(conflicts)} entr{"y" if len(conflicts) == 1 else "ies"} '
+                         'more than once with different values; Dynemol would silently use one of them '
+                         'for every molecule with that type.', stage=STAGE, where=path, details=conflicts[:8]
+                         + (['...'] if len(conflicts) > 8 else []),
+                         fix='give each parameter set its own atom type (rename the type in that '
+                             "species' PSF, its PDB and its input.prm entries), or delete the unwanted entry.")
+    if repeats:
+        print(f'NOTE: input.prm repeats {len(repeats)} identical entr{"y" if len(repeats) == 1 else "ies"}: '
+              + ', '.join(repeats[:5]) + (' ...' if len(repeats) > 5 else ''), flush=True)
 
 
 def _matches(entry, types):
@@ -412,6 +468,7 @@ def prepare_dynemol(components, forcefield_dir, output, *, density=None, center=
     check_electrostatics(cutoff, damping)
 
     prm = read_prm(ff/'input.prm')
+    check_prm_duplicates(prm, ff/'input.prm')
     species, total_mass, total_charge, charges, built = [], 0., 0., {}, {}
     scratch = TemporaryDirectory(prefix='dynemol-agent-')
     for r, pdb, n in components:
