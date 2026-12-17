@@ -117,7 +117,7 @@ OPENBLAS_NUM_THREADS=1 python3 -m unittest discover -s tests -p 'test*.py'
 dynemol-agent run-all --help
 ```
 
-The suite has 158 tests. Tests that need RDKit or ParmEd are skipped where these are missing; with the full environment none should be skipped. This checks the Python layer, not the external programs or the physics.
+The suite has 159 tests. Tests that need RDKit or ParmEd are skipped where these are missing; with the full environment none should be skipped. This checks the Python layer, not the external programs or the physics.
 
 ## 3. Repository organization
 
@@ -703,7 +703,7 @@ Keep the agent repository and the Fortran repository under separate version cont
 - A successful launcher exit, numerical validation, screening pass and scientific production readiness are distinct milestones. A fixed-duration run is not necessarily equilibrated.
 - `relax-internal-T` applies to molecular-thermostat, fully flexible liquids; it resets internal velocities and does not modify coordinates, force field or thermostat. Its convergence rule uses tail means of 0.5 ps cycles.
 - Thermalization extends in fixed 10 ps segments; it does not change force-field parameters, thermostat, time step or budget autonomously, and the production check reports without acting.
-- Python regression tests (158) do not validate all combinations of external tools and engine branches.
+- Python regression tests (159) do not validate all combinations of external tools and engine branches.
 
 ## 14. Further documentation
 

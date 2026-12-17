@@ -322,11 +322,11 @@ def prepare(smiles, output, *, residue, count, density, temperature=300.,
             note = library.read_text().splitlines()[0].strip()
             exc.fix = (f'a validated override for {residue} is in the repository: '
                        f'--frcmod {library} ({note}). Prepare again in a fresh --output.')
-        report = root/'preparation_failure.json'
-        report.write_text(json.dumps(dict(exc.as_dict(), source=str(prmtop),
+        failure_record = root/'preparation_failure.json'
+        failure_record.write_text(json.dumps(dict(exc.as_dict(), source=str(prmtop),
             topology_sha256=checksum(prmtop), error_type=type(exc).__name__,
             parameter_sources='amber/parameter_sources.json'), indent=2)+'\n')
-        exc.details += (f'Diagnostic: {report}',)
+        exc.details += (f'Diagnostic: {failure_record}',)
         raise exc
     # Preserve the converter's unsupported-interaction checks unchanged.
     packed = generate_structure({template: count}, box, root/'packing',
@@ -390,14 +390,14 @@ def relax(root, launcher, warm_start=True, warm_start_seed=20261212):
         import hashlib
         out = root/'warm_start'
         if out.exists():   # relaxation rerun after a failure: reuse the recorded velocities
-            report = json.loads((out/'warm_start.json').read_text())
+            warm = json.loads((out/'warm_start.json').read_text())
             velocities = out/'velocity_MM.inpt'
-            if (hashlib.sha256(velocities.read_bytes()).hexdigest() != report['sha256']
-                    or report['temperature_K'] != float(m['temperature_K'])):
+            if (hashlib.sha256(velocities.read_bytes()).hexdigest() != warm['sha256']
+                    or warm['temperature_K'] != float(m['temperature_K'])):
                 raise ValueError(f'{out} does not match its warm_start.json or the run temperature')
         else:
-            velocities, report = write_warm_start(root, out, float(m['temperature_K']), warm_start_seed)
-        t = report['temperatures_K']
+            velocities, warm = write_warm_start(root, out, float(m['temperature_K']), warm_start_seed)
+        t = warm['temperatures_K']
         internal = (f"internal {t['internal_K']:.1f} K" if t.get('internal_K') is not None
                     else 'no internal motion (every thermal group is an atom)')
         print(f"Warm start: COM {t['com_K']:.1f} K, {internal} ({velocities})", flush=True)

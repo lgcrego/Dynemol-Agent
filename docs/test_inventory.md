@@ -1,7 +1,7 @@
 # Test inventory
 
 All paths are under `tests/`. Unit tests are discovered automatically
-(`python3 -m unittest discover -s tests -p 'test*.py'`, 158 tests); the scripts in the
+(`python3 -m unittest discover -s tests -p 'test*.py'`, 159 tests); the scripts in the
 other groups are run explicitly. Dataset-dependent scripts need archived simulation data,
 and scientific validation needs the local Dynemol environment. Tests removed in the
 December 2026 cleanup (Kalman filter, adaptive and multiscale controllers, interventions,
@@ -21,6 +21,7 @@ replay) are available at the git tag `pre-cleanup`.
 | `test_prepare_dynemol.py` | Mode 2: PSF/PRM readers, type order, parameter coverage, charge, box, centred solute, mixture card, required chemical symbols, symbol/mass agreement, shifted columns, Packmol error text, cutoff and damping options, dissociative water (HOH) checks |
 | `test_psf_geometry.py` | Mode 2 without a PDB: elements from PSF masses, bonds, net charge, refusal of united atoms, bondless PSFs and fragments, `--component RES COUNT` parsing, preparation with a built species; acetonitrile (C≡N) and water built with RDKit (skipped without RDKit) |
 | `test_smiles.py` | Mode 1 starting geometry from SMILES: glycerol PDB/SDF with elements, canonical SMILES, refusal of unreadable SMILES, fragments and charged molecules (RDKit; skipped without it) |
+| `test_static.py` | source check: no function assigns a name the module imports (would make the module unusable in that function) |
 | `test_prepare_structure.py` | Mode 2 with `--structure`: species, counts and box from the file, no packing; `--component` must match; consecutive species blocks; every molecule repeats its template; box vs cutoff; CRYST1 required |
 | `test_production_check_rerun.py` | repeated production check: numbering, recorded updates, earlier checks kept, cutoff vs box, figure; `--extend` before the check (extensions, new thermalized state, no check when the window fails, whole extensions only) |
 | `test_production_input.py` | production input: written only after a passed check, final instant, element fields, box, never overwrites |

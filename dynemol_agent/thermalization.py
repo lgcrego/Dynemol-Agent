@@ -107,12 +107,12 @@ def _failures(assessment):
 
 
 def _summary(assessment):
-    out = {}
+    summary = {}
     for key, unit in UNITS.items():
         s = assessment['statistics'].get(key)
         if s:
-            out[key] = dict(mean=s['mean'], drift=s['drift'], two_se=2*s['block_se'], unit=unit)
-    return out
+            summary[key] = dict(mean=s['mean'], drift=s['drift'], two_se=2*s['block_se'], unit=unit)
+    return summary
 
 
 def forecast(assessment, target_temperature, window_ps):
