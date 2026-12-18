@@ -123,7 +123,7 @@ The suite has 159 tests. Tests that need RDKit or ParmEd are skipped where these
 
 | Path | Purpose |
 |---|---|
-| `dynemol_agent/` | Python package (24 modules) implementing preparation, execution, analysis and control |
+| `dynemol_agent/` | Python package (25 modules) implementing preparation, execution, analysis and control |
 | `tests/` | Regression tests and explicit scientific validation scripts |
 | `tests/fixtures/` | Reference topologies and coordinates, including CLB impropers |
 | `overrides/` | Validated supplementary GAFF2 parameters (`DMS.frcmod` for DMSO), suggested by name when needed |
@@ -606,15 +606,15 @@ for warning in result.warnings:
 
 For a custom continuation from a validated source, `dynemol_agent.continuation.prepare_continuation(previous, workdir, forcefield_files, duration_ps=..., steps=..., system_kind='periodic')` assembles a new directory from the endpoint. Then inspect and run separately. `dynemol_agent.workflow.Stage` and `run_workflow` support a prescribed multi-stage protocol. Review the source signatures and tests for advanced use; these research interfaces are not a stable public API contract.
 
-### 11.2 Module inventory (22 modules)
+### 11.2 Module inventory (25 modules)
 
 | Subsystem | Modules (under `dynemol_agent/`, suffix `.py` omitted) |
 |---|---|
-| Structure and parameterization | `smiles_to_pdb`, `pdb_utils`, `packmol`, `ambertools`, `dynemol_ff`, `prepare_dynemol` |
+| Structure and parameterization | `smiles_to_pdb`, `psf_geometry`, `pdb_utils`, `packmol`, `ambertools`, `dynemol_ff`, `prepare_dynemol` |
 | Engine integration | `dynemol`, `card_validation`, `continuation`, `run_validation` |
 | Workflow orchestration | `liquid_workflow`, `workflow`, `relax_internal_T`, `thermalization`, `production_input`, `workflow_history` |
 | Physical analysis and screening | `analysis`, `thermal`, `equilibration` |
-| Diagnostics | `visualization`, `errors`, `check_plot` |
+| Diagnostics and reporting | `report`, `check_plot`, `visualization`, `errors`, `check_env` |
 
 The command-line drivers are invoked with `python3 -m dynemol_agent.MODULE` from the repository root. Many modules are libraries, not CLI applications; use the source and unit tests for their functions. The legacy experiment scripts should not be mistaken for the recommended workflow entry points.
 
