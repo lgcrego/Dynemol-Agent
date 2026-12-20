@@ -16,7 +16,7 @@ import numpy as np
 from . import framework as F
 from . import report
 from .errors import AgentError
-from .liquid_workflow import DEFAULT_DAMPING_WOLF, NA, card_real, check_electrostatics, checksum
+from .liquid_workflow import NA, card_real, check_electrostatics, checksum
 
 DEFAULT_SPACER_A = 30.0
 MASS = {'H': 1.008, 'B': 10.81, 'C': 12.011, 'N': 14.007, 'O': 15.999, 'F': 18.998,
@@ -72,8 +72,8 @@ def _run(command, workdir, log):
                          details=[str(exc)], fix=f'read {workdir / log}.') from None
 
 
-def prepare_framework(structure, output, *, cell=None, spacer=DEFAULT_SPACER_A, supercell=None,
-                      residue='COF', temperature=300., cutoff=12.0, damping=DEFAULT_DAMPING_WOLF,
+def prepare_framework(structure, output, *, spacer=DEFAULT_SPACER_A, supercell=None,
+                      residue='COF', temperature=300., cutoff=None, damping=None,
                       periodic=(1, 1, 0)):
     root = Path(output).resolve()
     if root.exists():
@@ -85,16 +85,17 @@ def prepare_framework(structure, output, *, cell=None, spacer=DEFAULT_SPACER_A, 
                          fix='use three uppercase letters or digits, starting with a letter.')
     if not (math.isfinite(temperature) and temperature > 0):
         raise AgentError(f'--temperature must be positive (got {temperature}).', stage='input')
-    check_electrostatics(cutoff, damping)
     for prog in ('antechamber', 'parmchk2', 'tleap'):
         if not shutil.which(prog):
             raise AgentError(f'{prog} (AmberTools) is not on PATH.', stage='input',
                              fix='activate the AmberTools environment; see dynemol-agent check-env.')
 
     # ---- cell
-    source = F.read_cell(structure, cell)
+    source = F.read_cell(structure)
     ortho, notes = F.to_layer_orthorhombic(source, spacer=spacer)
-    reps = tuple(supercell) + (1,) if supercell else F.replication_for_cutoff(ortho, cutoff, periodic)
+    reps, cutoff, damping, notes_e = F.electrostatics_plan(
+        ortho, cutoff=cutoff, damping=damping, supercell=supercell, periodic=periodic)
+    check_electrostatics(cutoff, damping)
     big = F.replicate(ortho, *reps)
     side = np.diag(big.M)
     short = [k for k in range(3) if periodic[k] and side[k] <= 2 * cutoff]
@@ -182,7 +183,7 @@ def prepare_framework(structure, output, *, cell=None, spacer=DEFAULT_SPACER_A, 
         charge_transfer=notes_q, net_charge=float(np.sum(charges)),
         tleap_warning_count=int(match.group(2)), card_warnings=list(result.warnings),
         temperature_K=temperature, ensemble='NVT', cutoff_radius_A=cutoff,
-        damping_wolf_per_A=damping, forcefield_files=['input.prm', psf.name],
+        damping_wolf_per_A=damping, electrostatics_choice=notes_e, forcefield_files=['input.prm', psf.name],
         files={str(p.relative_to(root)): checksum(p) for p in
                (structure_pdb, card, psf, prm, prmtop, inpcrd, amber / 'fragment_bcc.mol2',
                 amber / 'fragment.frcmod', amber / 'periodic.mol2', amber / 'tleap.in')})
@@ -196,7 +197,9 @@ def prepare_framework(structure, output, *, cell=None, spacer=DEFAULT_SPACER_A, 
                       f'{len(set(classes))} symmetry classes'),
             ('charges', notes_q[0]),
             *[('', n) for n in notes_q[1:]],
-            ('ensemble', f'NVT {temperature:g} K, cutoff {cutoff:g} A, Wolf {damping:g}'),
+            ('electrostatics', notes_e[0]),
+            *[('', n) for n in notes_e[1:]],
+            ('ensemble', f'NVT {temperature:g} K'),
             ('record', report.short(root / 'preparation.json'))]:
         print(f'    {label:<19}{value}', flush=True)
     return manifest

@@ -88,12 +88,12 @@ def read_pdb(path):
             e = line[76:78].strip()
             if not e:
                 raise AgentError(f'{path}: atom without an element symbol (PDB columns 77-78).',
-                                 stage='framework', fix='write the element symbols into columns 77-78.')
+                                 stage='input', fix='write the element symbols into columns 77-78.')
             el.append(e)
             xyz.append([float(line[30:38]), float(line[38:46]), float(line[46:54])])
     if M is None:
         raise AgentError(f'{path}: no CRYST1 record, so the periodic cell is unknown.',
-                         stage='framework', fix='add a CRYST1 record or give the cell with --cell.')
+                         stage='input', fix='add a CRYST1 record (a b c alpha beta gamma).')
     return Cell(el, xyz, M)
 
 
@@ -143,8 +143,11 @@ def read_cif(path):
             k, _, v = s.partition(' ')
             tags[k.lower()] = v.strip().strip("'\"")
         i += 1
-    p = [_cif_number(tags[f'_cell_{k}']) for k in
-         ('length_a', 'length_b', 'length_c', 'angle_alpha', 'angle_beta', 'angle_gamma')]
+    keys = ('length_a', 'length_b', 'length_c', 'angle_alpha', 'angle_beta', 'angle_gamma')
+    missing = [f'_cell_{k}' for k in keys if f'_cell_{k}' not in tags]
+    if missing:
+        raise AgentError(f'{path}: cell parameters missing: {", ".join(missing)}.', stage='input')
+    p = [_cif_number(tags[f'_cell_{k}']) for k in keys]
     M = cell_from_parameters(*p)
     ops, sites = [], None
     for head, rows in loops:
@@ -154,9 +157,17 @@ def read_cif(path):
         if '_atom_site_fract_x' in head:
             sites = (head, rows)
     if sites is None:
-        raise AgentError(f'{path}: no _atom_site_fract_x loop.', stage='framework')
+        raise AgentError(f'{path}: no _atom_site_fract_x loop.', stage='input')
     head, rows = sites
     col = {h: head.index(h) for h in head}
+    occ = col.get('_atom_site_occupancy')
+    dis = col.get('_atom_site_disorder_group')
+    partial = [r[0] for r in rows if (occ is not None and r[occ] not in ('.', '?')
+                                       and _cif_number(r[occ]) < 0.999)
+               or (dis is not None and r[dis] not in ('.', '?'))]
+    if partial:
+        raise AgentError(f'{path}: {len(partial)} site(s) with partial occupancy or disorder.',
+                         stage='input', details=partial[:5], fix='resolve the disorder into one structure.')
     sym = '_atom_site_type_symbol' if '_atom_site_type_symbol' in col else '_atom_site_label'
     ops = ops or [(np.eye(3), np.zeros(3))]
     el, fr = [], []
@@ -175,122 +186,174 @@ def read_cif(path):
     return Cell(el, np.array(fr) @ M, M)
 
 
-def read_cp2k_cell(path):
-    """&CELL of a CP2K input: A/B/C vectors or ABC [+ ALPHA_BETA_GAMMA]."""
-    vec, abc, ang = {}, None, (90., 90., 90.)
-    inside = False
-    for line in open(path):
-        w = line.split('!')[0].split('#')[0].split()
-        if not w:
-            continue
-        k = w[0].upper()
-        if k == '&CELL':
-            inside = True
-        elif k == '&END' and inside and (len(w) == 1 or w[1].upper() == 'CELL'):
-            break
-        elif inside and k in ('A', 'B', 'C') and len(w) >= 4:
-            vec[k] = [float(x) for x in w[1:4]]
-        elif inside and k == 'ABC':
-            abc = [float(x) for x in w[-3:]]
-        elif inside and k == 'ALPHA_BETA_GAMMA':
-            ang = [float(x) for x in w[-3:]]
-    if len(vec) == 3:
-        return np.array([vec['A'], vec['B'], vec['C']])
-    if abc:
-        return cell_from_parameters(*abc, *ang)
-    raise AgentError(f'{path}: no &CELL vectors or ABC found.', stage='framework')
+XYZ_LAYOUT = ('N\ncomment\n<N lines: element x y z>\nA ax ay az\nB bx by bz\nC cx cy cz\n'
+              '(or Lattice="ax ay az bx by bz cx cy cz" on the comment line)')
 
 
-def read_xyz(path, cell):
-    lines = open(path).read().splitlines()
-    n = int(lines[0].split()[0])
-    rec = [l.split() for l in lines[2:2 + n]]
-    if cell is None:
-        m = re.search(r'Lattice="([^"]+)"', lines[1])
-        if not m:
-            raise AgentError(f'{path}: an XYZ file has no cell.', stage='framework',
-                             fix='give --cell (a b c [alpha beta gamma], or a CP2K input with &CELL), '
-                                 'or use extended XYZ with Lattice="...".')
-        cell = np.array([float(x) for x in m.group(1).split()]).reshape(3, 3)
-    return Cell([r[0] for r in rec], [[float(x) for x in r[1:4]] for r in rec], cell)
+def read_xyz(path):
+    """XYZ with the cell: A/B/C vector lines after the atoms, or Lattice="..." on line 2."""
+    lines = [l for l in open(path).read().splitlines()]
+    bad = lambda why: AgentError(f'{path}: {why}', stage='input',
+                                 fix='expected layout:\n' + XYZ_LAYOUT)
+    try:
+        n = int(lines[0].split()[0])
+    except (IndexError, ValueError):
+        raise bad('line 1 must hold the number of atoms.') from None
+    if len(lines) < 2 + n:
+        raise bad(f'{n} atoms announced, {max(len(lines) - 2, 0)} lines follow.')
+    el, xyz = [], []
+    for k, l in enumerate(lines[2:2 + n], 3):
+        w = l.split()
+        try:
+            xyz.append([float(x) for x in w[1:4]])
+            el.append(re.match(r'[A-Za-z]{1,2}$', w[0]).group(0))
+        except (IndexError, ValueError, AttributeError):
+            raise bad(f'line {k} is not "element x y z".') from None
+    vectors = None
+    rest = [l.split() for l in lines[2 + n:] if l.strip()]
+    if rest:
+        if len(rest) != 3 or [w[0].upper() for w in rest] != ['A', 'B', 'C'] or any(len(w) != 4 for w in rest):
+            raise bad('the lines after the atoms must be exactly the three cell vectors A, B, C.')
+        try:
+            vectors = np.array([[float(x) for x in w[1:]] for w in rest])
+        except ValueError:
+            raise bad('a cell vector line has a non-numeric value.') from None
+    m = re.search(r'Lattice="([^"]+)"', lines[1])
+    if m:
+        try:
+            lattice = np.array([float(x) for x in m.group(1).split()]).reshape(3, 3)
+        except ValueError:
+            raise bad('Lattice="..." must hold nine numbers.') from None
+        if vectors is not None and not np.allclose(lattice, vectors, atol=1e-4):
+            raise bad('Lattice="..." and the A/B/C lines disagree.')
+        vectors = lattice
+    if vectors is None:
+        raise bad('no cell: the file has neither A/B/C vector lines nor Lattice="...".')
+    if abs(np.linalg.det(vectors)) < 1e-6:
+        raise bad('the cell vectors are linearly dependent.')
+    return Cell(el, xyz, vectors)
 
 
-def read_cell(path, cell=None):
-    """cell: None, a CP2K input path, or 3/6 numbers (a b c [alpha beta gamma])."""
+def read_cell(path):
+    """One file with coordinates, elements and cell: PDB (CRYST1), CIF, or XYZ with the cell."""
     path = str(path)
-    if isinstance(cell, str):
-        cell = read_cp2k_cell(cell)
-    elif cell is not None and np.asarray(cell).shape != (3, 3):
-        cell = cell_from_parameters(*cell)
     low = path.lower()
     if low.endswith('.pdb'):
-        c = read_pdb(path)
-        return Cell(c.el, c.xyz, cell) if cell is not None else c
-    if low.endswith('.cif'):
-        return read_cif(path)
-    if low.endswith('.xyz'):
-        return read_xyz(path, cell)
-    raise AgentError(f'{path}: unknown structure format (use .pdb, .cif or .xyz).', stage='framework')
+        cell = read_pdb(path)
+    elif low.endswith('.cif'):
+        cell = read_cif(path)
+    elif low.endswith('.xyz'):
+        cell = read_xyz(path)
+    else:
+        raise AgentError(f'{path}: unknown structure format.', stage='input',
+                         fix='use .pdb (with CRYST1), .cif, or .xyz with the cell vectors.')
+    check_overlaps(cell)
+    return cell
+
+
+def check_overlaps(cell, dmin=0.5):
+    fr = cell.frac()
+    close = []
+    for i in range(cell.n - 1):
+        d = fr[i + 1:] - fr[i]
+        d -= np.round(d)
+        r = np.linalg.norm(d @ cell.M, axis=1)
+        close += [(i, i + 1 + int(k), float(r[k])) for k in np.nonzero(r < dmin)[0]]
+    if close:
+        raise AgentError(f'{len(close)} pair(s) of atoms closer than {dmin} A (duplicate atoms?).',
+                         stage='input',
+                         details=[f'{cell.el[i]}{i+1} - {cell.el[j]}{j+1}: {r:.3f} A' for i, j, r in close[:5]],
+                         fix='remove duplicated atoms (cell images or symmetry copies).')
 
 
 # --------------------------------------------------------------- cell shape
-def to_layer_orthorhombic(cell, *, spacer=None, angle_tol=1.0, length_tol=0.01, strain_tol=0.05):
-    """Orthorhombic cell for a layer in the ab plane, with c along z.
+def smallest_orthorhombic(a2, b2, angle_tol=0.1, span=3):
+    """Integer combinations (m1, n1), (m2, n2) of the in-plane vectors that
+    give orthogonal vectors (within angle_tol degrees) with the smallest area;
+    among equal areas, the longest shorter side. Returns the 2x2 integer
+    matrix or None (oblique lattice)."""
+    best = None
+    combos = [(m, n) for m in range(-span, span + 1) for n in range(-span, span + 1) if (m, n) != (0, 0)]
+    for p in combos:
+        v1 = p[0] * a2 + p[1] * b2
+        for q in combos:
+            det = p[0] * q[1] - p[1] * q[0]
+            if det <= 0:
+                continue
+            v2 = q[0] * a2 + q[1] * b2
+            cosang = abs(v1 @ v2) / np.linalg.norm(v1) / np.linalg.norm(v2)
+            if cosang > np.sin(np.radians(angle_tol)):
+                continue
+            short = min(np.linalg.norm(v1), np.linalg.norm(v2))
+            key = (det, -round(short, 3), round(cosang, 6), p != (1, 0), abs(p[0]) + abs(p[1]), -p[0], -q[1])
+            if best is None or key < best[0]:
+                best = (key, np.array([p, q]))
+    return None if best is None else best[1]
 
-    gamma ~ 90: kept (a and b rotated onto x and y).
-    gamma ~ 120 or 60 with |a| ~ |b|: a' = a, b' = a + 2b (or 2b - a);
-    twice the atoms. The small residual skew of a nearly hexagonal cell is
-    removed by an affine map, and its size is reported.
+
+def to_layer_orthorhombic(cell, *, spacer=None, angle_tol=0.1, strain_tol=0.05):
+    """Smallest orthorhombic cell for a layer in the ab plane, with c along z.
+
+    The new in-plane vectors are integer combinations of a and b chosen by
+    smallest_orthorhombic (a rectangular cell is kept; a hexagonal one becomes
+    a x (a + 2b), twice the atoms). The small residual skew of a nearly
+    orthogonal choice is removed by an affine map and reported.
     spacer: new c (angstrom); the layer is centred at c/2.
     Returns (new Cell, notes).
     """
     (la, lb, lc), (al, be, ga) = cell.lengths_angles()
     notes = []
-    if abs(al - 90) > angle_tol or abs(be - 90) > angle_tol:
-        raise AgentError(f'alpha = {al:.2f}, beta = {be:.2f}: c is not normal to the layer.',
-                         stage='framework', fix='give a cell with c perpendicular to ab.')
-    fr = cell.frac()
-    a, b, c = cell.M
-    if abs(ga - 90) <= angle_tol:
-        new, images = np.array([a, b, c]), [(0, 0)]
-    elif abs(lb - la) / la <= length_tol and (abs(ga - 120) <= angle_tol or abs(ga - 60) <= angle_tol):
-        if abs(ga - 120) <= angle_tol:
-            new, images = np.array([a, a + 2 * b, c]), [(0, 0), (0, 1)]
-        else:
-            new, images = np.array([a, 2 * b - a, c]), [(0, 0), (0, 1)]
-        notes.append(f'hexagonal cell (gamma {ga:.3f}) -> orthorhombic, {len(images)}x atoms')
+    if abs(al - 90) > 1.0 or abs(be - 90) > 1.0 or abs(cell.M[2, 0]) + abs(cell.M[2, 1]) > 1e-3 \
+            or abs(cell.M[0, 2]) + abs(cell.M[1, 2]) > 1e-3:
+        raise AgentError(f'alpha = {al:.2f}, beta = {be:.2f}: the layer must lie in the xy plane '
+                         'with c along z.', stage='input', fix='give a, b in the xy plane and c along z.')
+    T = smallest_orthorhombic(cell.M[0, :2], cell.M[1, :2], angle_tol)
+    if T is None:
+        raise AgentError(f'In-plane cell |a| = {la:.3f}, |b| = {lb:.3f} A, gamma = {ga:.3f}: '
+                         'no orthorhombic supercell exists (oblique lattice).', stage='input',
+                         fix='Dynemol needs an orthorhombic box; this layer would have to be strained.')
+    det = int(round(abs(np.linalg.det(T))))
+    new = np.array([T[0, 0] * cell.M[0] + T[0, 1] * cell.M[1],
+                    T[1, 0] * cell.M[0] + T[1, 1] * cell.M[1], cell.M[2]])
+    inv = np.linalg.inv(new)
+    fr0 = cell.frac()
+    span = int(np.abs(T).sum()) + 1
+    xyz, el = [], []
+    for i in range(-span, span + 1):
+        for j in range(-span, span + 1):
+            f = (fr0 + [i, j, 0]) @ cell.M @ inv
+            keep = np.all((f[:, :2] >= -1e-7) & (f[:, :2] < 1 - 1e-7), axis=1)
+            xyz += list(f[keep]); el += [cell.el[k] for k in np.nonzero(keep)[0]]
+    if len(el) != det * cell.n:
+        raise RuntimeError(f'internal: {len(el)} atoms in the supercell, expected {det * cell.n}')
+    f = np.array(xyz)
+    if det == 1 and abs(ga - 90) <= angle_tol:
+        notes.append(f'rectangular cell (gamma {ga:.3f}) kept')
     else:
-        raise AgentError(f'In-plane cell |a| = {la:.3f}, |b| = {lb:.3f}, gamma = {ga:.3f}: '
-                         'neither rectangular nor hexagonal.', stage='framework',
-                         fix='supply a rectangular or hexagonal cell.')
-    xyz = np.vstack([(fr + [i, j, 0]) @ cell.M for i, j in images])
-    el = cell.el * len(images)
-    f = xyz @ np.linalg.inv(new)
-    f[:, :2] %= 1.0
-    # target orthorhombic box: lengths along the new a, its in-plane normal, and z
+        notes.append(f'cell (gamma {ga:.3f}) -> orthorhombic ({T[0,0]:+d}a{T[0,1]:+d}b, '
+                     f'{T[1,0]:+d}a{T[1,1]:+d}b), {det}x atoms')
     ex = new[0] / np.linalg.norm(new[0])
     ez = np.array([0., 0., 1.])
     ey = np.cross(ez, ex)
     Lx, Ly = float(new[0] @ ex), float(new[1] @ ey)
     skew = float(new[1] @ ex)
     if abs(skew) > strain_tol * Ly:
-        raise AgentError('Orthorhombic conversion would strain the cell too much.', stage='framework')
+        raise AgentError('Orthorhombic conversion would strain the cell too much.', stage='input')
     if abs(skew) > 1e-6:
-        notes.append(f'residual in-plane skew {skew:+.4f} A over b = {Ly:.3f} A '
+        notes.append(f'residual in-plane skew {skew:+.4f} A over {Ly:.3f} A '
                      f'({degrees(np.arctan2(abs(skew), Ly)):.3f} deg) removed')
-    Lz = float(new[2] @ ez)
-    z = xyz[:, 2].copy()
+    Lz = float(new[2, 2])
+    z = f[:, 2] * Lz
     if spacer is not None:
-        span = z.max() - z.min()
-        if spacer < span + 10:
+        span_z = z.max() - z.min()
+        if spacer < span_z + 10:
             raise AgentError(f'spacer {spacer} A leaves less than 10 A of vacuum '
-                             f'(layer thickness {span:.2f} A).', stage='framework')
-        z += spacer / 2 - (z.max() + z.min()) / 2
+                             f'(layer thickness {span_z:.2f} A).', stage='input')
+        z = z + spacer / 2 - (z.max() + z.min()) / 2
         Lz = float(spacer)
         notes.append(f'c set to {Lz:.2f} A, layer centred at z = {Lz/2:.2f} A')
-    box = np.diag([Lx, Ly, Lz])
     out = np.column_stack([f[:, 0] * Lx, f[:, 1] * Ly, z])
-    return Cell(el, out, box), notes
+    return Cell(el, out, np.diag([Lx, Ly, Lz])), notes
 
 
 def replicate(cell, nx, ny, nz=1):
@@ -305,6 +368,54 @@ def replication_for_cutoff(cell, cutoff, periodic=(1, 1, 0)):
     """Smallest (nx, ny, nz) so that every periodic side exceeds 2 * cutoff."""
     L = np.diag(cell.M)
     return tuple(int(np.ceil(2 * cutoff / L[k] + 1e-9)) if periodic[k] else 1 for k in range(3))
+
+
+CUTOFF_TARGET = 12.0   # A
+CUTOFF_FLOOR = 10.0    # A; below this, replicate instead of shortening
+CUTOFF_MARGIN = 0.05   # A below half the shortest periodic side
+ALPHA_RC = 3.0         # Wolf damping times cutoff
+
+
+def electrostatics_plan(cell, *, cutoff=None, damping=None, supercell=None, periodic=(1, 1, 0)):
+    """Supercell, cutoff and Wolf damping for an orthorhombic cell.
+
+    Explicit values are kept. Without --cutoff the cutoff is the largest
+    allowed by the box (half the shortest periodic side, less a margin),
+    at most CUTOFF_TARGET; if that falls below CUTOFF_FLOOR the cell is
+    replicated for CUTOFF_TARGET instead. Without --damping-wolf the damping
+    is ALPHA_RC / cutoff. Returns (reps, cutoff, damping, notes).
+    """
+    L = np.diag(cell.M)
+    notes = []
+    if supercell:
+        reps = (int(supercell[0]), int(supercell[1]), 1)
+    elif cutoff is not None:
+        reps = replication_for_cutoff(cell, cutoff, periodic)
+    else:
+        reps = (1, 1, 1)
+    side = min(L[k] * reps[k] for k in range(3) if periodic[k])
+    if cutoff is None:
+        allowed = np.floor((side / 2 - CUTOFF_MARGIN) * 10) / 10
+        if allowed < CUTOFF_FLOOR and not supercell:
+            reps = replication_for_cutoff(cell, CUTOFF_TARGET, periodic)
+            side = min(L[k] * reps[k] for k in range(3) if periodic[k])
+            allowed = np.floor((side / 2 - CUTOFF_MARGIN) * 10) / 10
+            notes.append(f'cell too small for a {CUTOFF_FLOOR:g} A cutoff: replicated')
+        if allowed < CUTOFF_FLOOR:
+            raise AgentError(f'--supercell {reps[0]} {reps[1]} allows at most a {allowed:g} A cutoff, '
+                             f'below the {CUTOFF_FLOOR:g} A floor.', stage='input',
+                             fix='use a larger --supercell, or give --cutoff explicitly.')
+        cutoff = float(min(CUTOFF_TARGET, allowed))
+        notes.append(f'cutoff {cutoff:g} A ' + ('(target)' if cutoff == CUTOFF_TARGET
+                                                else f'(half the {side:.3f} A side, less {CUTOFF_MARGIN} A)'))
+    else:
+        notes.append(f'cutoff {cutoff:g} A (given)')
+    if damping is None:
+        damping = round(ALPHA_RC / cutoff, 3)
+        notes.append(f'damping {damping:g} 1/A (alpha*Rc = {ALPHA_RC:g})')
+    else:
+        notes.append(f'damping {damping:g} 1/A (given)')
+    return reps, cutoff, damping, notes
 
 
 # -------------------------------------------------------------- bond graph
@@ -354,8 +465,13 @@ def check_valence(cell, nb):
     bad = [f'{cell.el[i]}{i+1} has {len(nb[i])} neighbours' for i in range(cell.n)
            if len(nb[i]) not in expected[cell.el[i]]]
     if bad:
-        raise AgentError('Unusual coordination in the periodic bond graph.', stage='framework',
-                         details=bad[:10], fix='check the cell vectors and the coordinates.')
+        if 'H' not in cell.el:
+            fix = 'the structure has no hydrogen atoms; add them (X-ray structures often omit them).'
+        else:
+            fix = ('check that the coordinates match the cell: for PDB, a along x and b in the '
+                   'xy plane (the CRYST1 convention); broken bonds at the cell boundary point there.')
+        raise AgentError('Unusual coordination in the periodic bond graph.', stage='input',
+                         details=bad[:10], fix=fix)
 
 
 # --------------------------------------------------------------- fragment

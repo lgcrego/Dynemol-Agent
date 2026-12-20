@@ -137,23 +137,116 @@ C1 C 0.33333 0.66667 0.5
 """)
     c = F.read_cell(cif)
     assert c.n == 2 and np.isclose(c.lengths_angles()[1][2], 120)
-    inp = tmp_path / 'cell.inp'
-    inp.write_text('&FORCE_EVAL\n &SUBSYS\n  &CELL\n   A 2.46 0 0\n   B -1.23 2.130422 0\n'
-                   '   C 0 0 20\n   PERIODIC XYZ\n  &END CELL\n')
     xyz = tmp_path / 'g.xyz'
-    xyz.write_text('2\n\nC 0 1.42028 10\nC 1.23 0.71014 10\n')
-    g = F.read_cell(xyz, str(inp))
+    xyz.write_text('2\n\nC 0 1.42028 10\nC 1.23 0.71014 10\n'
+                   'A 2.46 0 0\nB -1.23 2.130422 0\nC 0 0 20\n')
+    g = F.read_cell(xyz)
     assert g.n == 2 and np.isclose(g.lengths_angles()[1][2], 120, atol=1e-3)
-    with pytest.raises(AgentError, match='no cell'):
+
+
+@pytest.mark.parametrize('tail, comment, message', [
+    ('', '', 'no cell'),
+    ('A 2.46 0 0\nB -1.23 2.130422 0\n', '', 'exactly the three'),
+    ('A 2.46 0 0\nC 0 0 20\nB -1.23 2.130422 0\n', '', 'exactly the three'),
+    ('A 2.46 0 0\nB -1.23 2.130422 0\nC 0 0 20\n', 'Lattice="2.5 0 0 -1.23 2.130422 0 0 0 20"', 'disagree'),
+])
+def test_xyz_cell_errors(tmp_path, tail, comment, message):
+    xyz = tmp_path / 'g.xyz'
+    xyz.write_text(f'2\n{comment}\nC 0 1.42028 10\nC 1.23 0.71014 10\n{tail}')
+    with pytest.raises(AgentError, match=message):
         F.read_cell(xyz)
 
 
-def test_framework_inputs_pass_card_validation(tmp_path):
-    from dynemol_agent.framework_prepare import write_dynemol_pdb, write_framework_card
-    from dynemol_agent.card_validation import validate_card
-    c = F.replicate(polyphenylene(), 6, 3)
-    write_dynemol_pdb(tmp_path / 'input.pdb', c, ['CA' if e == 'C' else 'HA' for e in c.el], 'COF')
-    write_framework_card(tmp_path / 'card.inpt', 'COF', c.n, 300., 12., 0.25, (1, 1, 0))
-    result = validate_card(tmp_path / 'card.inpt', tmp_path / 'input.pdb', system_kind='periodic')
-    assert result.ok, result.errors
-    assert 'pressure_relaxation_time' not in (tmp_path / 'card.inpt').read_text()
+def test_xyz_lattice_line_alone(tmp_path):
+    xyz = tmp_path / 'g.xyz'
+    xyz.write_text('2\nLattice="2.46 0 0 -1.23 2.130422 0 0 0 20"\nC 0 1.42028 10\nC 1.23 0.71014 10\n')
+    assert F.read_cell(xyz).n == 2
+
+
+def test_pdb_without_cryst1_or_elements(tmp_path):
+    pdb = tmp_path / 'a.pdb'
+    pdb.write_text('HETATM    1 C1   COF     1       0.000   0.000   0.000  1.00  0.00           C\n')
+    with pytest.raises(AgentError, match='CRYST1'):
+        F.read_cell(pdb)
+    pdb.write_text('CRYST1   10.000   10.000   20.000  90.00  90.00  90.00 P 1           1\n'
+                   'HETATM    1 C1   COF     1       0.000   0.000   0.000  1.00  0.00\n')
+    with pytest.raises(AgentError, match='element'):
+        F.read_cell(pdb)
+
+
+def test_duplicate_atoms_are_refused(tmp_path):
+    xyz = tmp_path / 'd.xyz'
+    xyz.write_text('2\n\nC 0 0 10\nC 10.2 0 10\nA 10 0 0\nB 0 10 0\nC 0 0 20\n')
+    with pytest.raises(AgentError, match='closer than'):
+        F.read_cell(xyz)
+
+
+def test_cif_partial_occupancy_is_refused(tmp_path):
+    cif = tmp_path / 'p.cif'
+    cif.write_text("""data_p
+_cell_length_a 10
+_cell_length_b 10
+_cell_length_c 20
+_cell_angle_alpha 90
+_cell_angle_beta 90
+_cell_angle_gamma 90
+loop_
+_atom_site_label
+_atom_site_type_symbol
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+_atom_site_occupancy
+C1 C 0.1 0.1 0.5 1.0
+C2 C 0.3 0.1 0.5 0.5
+""")
+    with pytest.raises(AgentError, match='partial occupancy'):
+        F.read_cell(cif)
+
+
+@pytest.mark.parametrize('a, b, gamma, det, short', [
+    (10., 14., 90., 1, 10.),            # rectangular: kept
+    (10., 10., 120., 2, 10.),           # hexagonal: a x (a + 2b)
+    (10., 10., 70., 2, None),           # centred rectangular: a + b, a - b
+    (10., 10., 60., 2, 10.),
+])
+def test_smallest_orthorhombic(a, b, gamma, det, short):
+    M = F.cell_from_parameters(a, b, 20., 90, 90, gamma)
+    T = F.smallest_orthorhombic(M[0, :2], M[1, :2])
+    assert int(round(np.linalg.det(T))) == det
+    v1, v2 = T @ M[:2, :2]
+    assert abs(v1 @ v2) < 1e-6
+    if short:
+        assert np.isclose(min(np.linalg.norm(v1), np.linalg.norm(v2)), short)
+    cell = F.Cell(['C'], [[0.3 * a, 0.2 * b, 10.]], M)
+    o, _ = F.to_layer_orthorhombic(cell)
+    assert o.n == det and o.is_orthorhombic()
+
+
+def test_oblique_lattice_has_no_orthorhombic_cell():
+    M = F.cell_from_parameters(10., 13., 20., 90, 90, 97.3)
+    assert F.smallest_orthorhombic(M[0, :2], M[1, :2]) is None
+    with pytest.raises(AgentError, match='oblique'):
+        F.to_layer_orthorhombic(F.Cell(['C'], [[1, 1, 10]], M))
+
+
+def box(lx, ly):
+    return F.Cell(['C'], [[1, 1, 15]], np.diag([lx, ly, 30.]))
+
+
+@pytest.mark.parametrize('lx, ly, kw, reps, cutoff, damping', [
+    (22.589, 39.084, {}, (1, 1, 1), 11.2, 0.268),        # shortened below 12
+    (30.0, 30.0, {}, (1, 1, 1), 12.0, 0.25),             # target
+    (15.0, 26.0, {}, (2, 1, 1), 12.0, 0.25),             # below floor: replicate
+    (22.589, 39.084, {'cutoff': 12.}, (2, 1, 1), 12.0, 0.25),
+    (22.589, 39.084, {'damping': 0.3}, (1, 1, 1), 11.2, 0.3),
+    (15.0, 26.0, {'supercell': (2, 1)}, (2, 1, 1), 12.0, 0.25),
+])
+def test_electrostatics_plan(lx, ly, kw, reps, cutoff, damping):
+    r, c, d, notes = F.electrostatics_plan(box(lx, ly), **kw)
+    assert r == reps and np.isclose(c, cutoff) and np.isclose(d, damping)
+
+
+def test_supercell_below_floor_is_refused():
+    with pytest.raises(AgentError, match='floor'):
+        F.electrostatics_plan(box(15.0, 26.0), supercell=(1, 1))

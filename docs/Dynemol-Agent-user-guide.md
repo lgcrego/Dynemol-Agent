@@ -332,14 +332,33 @@ Consequences downstream:
 `prepare-framework` prepares one covalent framework layer, periodic in the plane, for NVT at a fixed cell (experimental or DFT). Organic frameworks stay in NVT: Dynemol's bonded routines add no virial, so the pressure of a bonded solid is not defined.
 
 ```bash
-dynemol-agent prepare-framework cell.cif --output COF1
-dynemol-agent prepare-framework cell.xyz --cell cp2k.inp --output COF1     # vectors from &CELL
-dynemol-agent prepare-framework cell.xyz --cell 22.59 22.58 30 90 90 120 --output COF1
+dynemol-agent prepare-framework cell.pdb --output COF1
 ```
+
+The structure comes in **one file** holding coordinates, elements and cell; anything missing stops preparation with a message saying what to add:
+
+| Format | Cell | Atoms | Refused when |
+|---|---|---|---|
+| PDB | `CRYST1` (a along x, b in the xy plane: the PDB convention) | ATOM/HETATM with elements in columns 77–78 | no `CRYST1`; an atom without an element |
+| CIF | `_cell_length_*`, `_cell_angle_*` | `_atom_site_fract_*`; symmetry operations applied | cell or site loop missing; partial occupancy or disorder |
+| XYZ | three lines `A ax ay az`, `B …`, `C …` right after the atoms, or `Lattice="…"` on line 2 | `element x y z` | no cell; the vector lines incomplete or out of order; both forms present and different |
+
+```
+72
+tb-dd-h: PBE0 geometry
+H     -0.32008763     5.20395021    15.14325810
+...
+A    22.58861885     0.00000000     0.00000000
+B   -11.30484324    19.54195398     0.00000000
+C     0.00000000     0.00000000    30.00000000
+```
+
+Viewers read the atom count on line 1 and ignore the vector lines, so the file still opens in VMD, Jmol or ASE. Atoms closer than 0.5 Å (duplicates) are refused. When the bond graph shows unusual coordination, the message says whether hydrogen atoms are missing or whether the coordinates do not match the cell orientation.
 
 Steps:
 
-1. **Cell.** PDB with `CRYST1`, CIF (symmetry operations applied) or XYZ with `--cell`. The layer must lie in the ab plane with c normal to it. A hexagonal cell (γ ≈ 120° or 60°, |a| ≈ |b|) becomes the orthorhombic cell a × (a + 2b), twice the atoms; a small residual skew of a nearly hexagonal cell is removed and reported. c is set by `--spacer` (default 30 Å, at least 10 Å of vacuum) with the layer at c/2, and the card uses `PBC = [ 1 , 1 , 0 ]`. The cell is replicated in plane until both sides exceed twice the cutoff (`--supercell NX NY` overrides).
+1. **Cell.** The layer must lie in the xy plane with c along z. Dynemol takes orthorhombic boxes only, so the agent searches integer combinations m·a + n·b (|m|, |n| ≤ 3) for the smallest orthogonal cell (within 0.1°), preferring, among equal areas, the longest shorter side. A rectangular cell is kept; a hexagonal one becomes a × (a + 2b), twice the atoms; a centred-rectangular one a + b, a − b. An oblique lattice has no orthorhombic cell and is refused. The small residual skew of a nearly orthogonal choice is removed and reported. c is set by `--spacer` (default 30 Å, at least 10 Å of vacuum) with the layer at c/2, and the card uses `PBC = [ 1 , 1 , 0 ]`.
+   - **Cutoff and damping.** Dynemol keeps no neighbour list (pairs are found every step by minimum image), so the only condition is cutoff < L/2 on each periodic side. Without `--cutoff`, the cutoff is the largest the cell allows, half the shortest periodic side less 0.05 Å, rounded down to 0.1 Å, at most 12 Å. Below a 10 Å floor the cell is replicated for 12 Å instead. Without `--damping-wolf`, the damping is 3/cutoff (α·Rc = 3). Explicit `--cutoff`, `--damping-wolf` or `--supercell NX NY` are kept, the cell being replicated as needed; the console and `preparation.json` say which values were chosen and why. For the tb-dd-h cell (22.589 × 39.084 Å): 144 atoms, cutoff 11.2 Å, damping 0.268 Å⁻¹.
 2. **Fragment.** Bonds are found on the periodic graph and atoms are grouped into symmetry classes (Weisfeiler–Lehman refinement). The framework is split into units at single bonds between a ring system and atoms outside it (aryl–imine, aryl–aryl …). From the largest unit, whole units are added shell by shell; pendant groups (–C≡N …) and the chains next to an included ring (–CH=N–) come with it, so caps sit on chain atoms (–N=CH₂) and no ring loses a substituent. Growth stops when every class has an atom more than three bonds from every H cap. The fragment must be closed shell.
 3. **Charges and types.** antechamber (AM1-BCC, GAFF2) and parmchk2 run on the fragment. Types and charges go to the cell by class, from fragment atoms beyond the three-bond cap shell only (class mean; mixed types or a charge spread above 0.02 e are reported). The cell is neutralized by a uniform shift, reported in the record.
 4. **Topology.** `amber/periodic.mol2` holds every bond, including those across the boundary; tleap with `set COF box` gives the prmtop (its long-bond warnings for the crossing bonds are expected). `export_dynemol` writes `input.prm` (with `FF-sets 2 2.0 1.2`, the GAFF2 1–4 rules) and `COF.psf`; `input.pdb` uses the GAFF2 types as atom names.
