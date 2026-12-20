@@ -146,3 +146,14 @@ C1 C 0.33333 0.66667 0.5
     assert g.n == 2 and np.isclose(g.lengths_angles()[1][2], 120, atol=1e-3)
     with pytest.raises(AgentError, match='no cell'):
         F.read_cell(xyz)
+
+
+def test_framework_inputs_pass_card_validation(tmp_path):
+    from dynemol_agent.framework_prepare import write_dynemol_pdb, write_framework_card
+    from dynemol_agent.card_validation import validate_card
+    c = F.replicate(polyphenylene(), 6, 3)
+    write_dynemol_pdb(tmp_path / 'input.pdb', c, ['CA' if e == 'C' else 'HA' for e in c.el], 'COF')
+    write_framework_card(tmp_path / 'card.inpt', 'COF', c.n, 300., 12., 0.25, (1, 1, 0))
+    result = validate_card(tmp_path / 'card.inpt', tmp_path / 'input.pdb', system_kind='periodic')
+    assert result.ok, result.errors
+    assert 'pressure_relaxation_time' not in (tmp_path / 'card.inpt').read_text()

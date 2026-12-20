@@ -57,9 +57,9 @@ def write_dynemol_pdb(path, cell, types, residue):
     lines = ['REMARK   Periodic framework prepared for Dynemol',
              f'CRYST1{L[0]:9.3f}{L[1]:9.3f}{L[2]:9.3f}{90:7.2f}{90:7.2f}{90:7.2f} P 1           1']
     for k, (t, e, p) in enumerate(zip(types, cell.el, cell.xyz)):
-        lines.append(f'HETATM{k+1:5d} {t.upper():<4s} {residue:3s}  {1:4d}    '
+        lines.append(f'ATOM  {k+1:5d} {t.upper():<4s} {residue:3s}  {1:4d}    '
                      f'{p[0]:8.3f}{p[1]:8.3f}{p[2]:8.3f}{1.:6.2f}{0.:6.2f}          {e:>2s}')
-    lines.append('END')
+    lines.extend(['MASTER', 'END'])          # Dynemol stops reading at MASTER
     Path(path).write_text('\n'.join(lines) + '\n')
 
 
