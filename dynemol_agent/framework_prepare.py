@@ -1,0 +1,202 @@
+"""`dynemol-agent prepare-framework`: a periodic 2D framework (COF layer) for Dynemol NVT.
+
+cell -> orthorhombic supercell -> H-capped fragment -> antechamber (AM1-BCC,
+GAFF2) -> types and charges by symmetry class -> periodic mol2 -> tleap ->
+Dynemol force field (export_dynemol) -> input.pdb and an NVT card.
+"""
+from collections import Counter
+import json
+import math
+from pathlib import Path
+import re
+import shutil
+
+import numpy as np
+
+from . import framework as F
+from . import report
+from .errors import AgentError
+from .liquid_workflow import DEFAULT_DAMPING_WOLF, NA, card_real, check_electrostatics, checksum
+
+DEFAULT_SPACER_A = 30.0
+MASS = {'H': 1.008, 'B': 10.81, 'C': 12.011, 'N': 14.007, 'O': 15.999, 'F': 18.998,
+        'Si': 28.085, 'P': 30.974, 'S': 32.06, 'Cl': 35.45, 'Br': 79.904}
+
+
+def write_framework_card(path, residue, atoms, temperature, cutoff, damping, pbc,
+                         dt_fs=0.2, duration_ps=2.0, tau_t_ps=0.1):
+    steps = int(round(duration_ps * 1000 / dt_fs))
+    Path(path).write_text(f'''DRIVER = MM_Dynamics
+file_type = structure
+file_format = pdb
+t_i = 0.d0
+t_f = {card_real(duration_ps)}
+n_t = {steps}
+PBC = [ {pbc[0]} , {pbc[1]} , {pbc[2]} ]
+N_of_species = 1
+N_of_molecules = 1
+species(1) % residue = {residue}
+species(1) % N_of_molecules = 1
+species(1) % N_of_atoms = {atoms}
+species(1) % flex = true
+thermostat = Berendsen
+temperature = {temperature:.12g}
+thermal_relaxation_time = {tau_t_ps:g}
+cutoff_radius = {card_real(cutoff)}
+damping_Wolf = {card_real(damping)}
+driver_MM = MM_Dynamics
+read_velocities = false
+MM_input_format = GAFF
+MM_log_step = 100
+MM_frame_step = 1000
+''')
+
+
+def write_dynemol_pdb(path, cell, types, residue):
+    L = np.diag(cell.M)
+    lines = ['REMARK   Periodic framework prepared for Dynemol',
+             f'CRYST1{L[0]:9.3f}{L[1]:9.3f}{L[2]:9.3f}{90:7.2f}{90:7.2f}{90:7.2f} P 1           1']
+    for k, (t, e, p) in enumerate(zip(types, cell.el, cell.xyz)):
+        lines.append(f'HETATM{k+1:5d} {t.upper():<4s} {residue:3s}  {1:4d}    '
+                     f'{p[0]:8.3f}{p[1]:8.3f}{p[2]:8.3f}{1.:6.2f}{0.:6.2f}          {e:>2s}')
+    lines.append('END')
+    Path(path).write_text('\n'.join(lines) + '\n')
+
+
+def _run(command, workdir, log):
+    from .ambertools import run_command
+    try:
+        run_command(command, workdir, log)
+    except RuntimeError as exc:
+        raise AgentError(f'{command[0]} failed.', stage='parameterization', where=workdir / log,
+                         details=[str(exc)], fix=f'read {workdir / log}.') from None
+
+
+def prepare_framework(structure, output, *, cell=None, spacer=DEFAULT_SPACER_A, supercell=None,
+                      residue='COF', temperature=300., cutoff=12.0, damping=DEFAULT_DAMPING_WOLF,
+                      periodic=(1, 1, 0)):
+    root = Path(output).resolve()
+    if root.exists():
+        raise AgentError('The output directory already exists; preparation never overwrites a run.',
+                         stage='input', where=root,
+                         fix=f'remove it (rm -rf {root}) or choose another --output.')
+    if not re.fullmatch(r'[A-Z][A-Z0-9]{2}', residue) or residue == 'HOH':
+        raise AgentError(f'Invalid residue name {residue!r}.', stage='input',
+                         fix='use three uppercase letters or digits, starting with a letter.')
+    if not (math.isfinite(temperature) and temperature > 0):
+        raise AgentError(f'--temperature must be positive (got {temperature}).', stage='input')
+    check_electrostatics(cutoff, damping)
+    for prog in ('antechamber', 'parmchk2', 'tleap'):
+        if not shutil.which(prog):
+            raise AgentError(f'{prog} (AmberTools) is not on PATH.', stage='input',
+                             fix='activate the AmberTools environment; see dynemol-agent check-env.')
+
+    # ---- cell
+    source = F.read_cell(structure, cell)
+    ortho, notes = F.to_layer_orthorhombic(source, spacer=spacer)
+    reps = tuple(supercell) + (1,) if supercell else F.replication_for_cutoff(ortho, cutoff, periodic)
+    big = F.replicate(ortho, *reps)
+    side = np.diag(big.M)
+    short = [k for k in range(3) if periodic[k] and side[k] <= 2 * cutoff]
+    if short:
+        raise AgentError(f'Box {side.round(3).tolist()} A: a periodic side is not longer than twice '
+                         f'the {cutoff:g} A cutoff.', stage='box',
+                         fix='use a larger --supercell or a shorter --cutoff.')
+    if big.n > 99999:
+        raise AgentError(f'{big.n} atoms overflow the PDB serial field.', stage='box')
+    nb = F.bond_graph(big)
+    F.check_valence(big, nb)
+    classes = F.symmetry_classes(big.el, nb)
+    bonds = F.periodic_bonds(nb)
+    crossing = sum(1 for i in range(big.n) for j, s in nb[i] if i < j and any(s))
+
+    # ---- fragment
+    root.mkdir(parents=True)
+    amber = root / 'amber'
+    amber.mkdir()
+    F.write_pdb(root / 'framework_cell.pdb', big, residue)
+    frag = F.cut_fragment(big, nb, classes)
+    if F.electron_count(frag['el']) % 2:
+        raise AgentError('The capped fragment has an odd number of electrons.', stage='fragment',
+                         fix='this framework needs a hand-made fragment.')
+    F.write_mol2(amber / 'fragment.mol2', 'FRAGMENT', 'FRG', frag['el'], frag['xyz'], frag['el'],
+                 [0.0] * len(frag['el']), frag['bonds'])
+    (amber / 'fragment.json').write_text(json.dumps(
+        {'origin': frag['origin'], 'capdist': frag['capdist'], 'cap_shell': F.CAP_SHELL}) + '\n')
+    fc = Counter(frag['el'])
+    print(f'    fragment: {len(frag["el"])} atoms '
+          f'({" ".join(f"{e}{fc[e]}" for e in sorted(fc))}), {frag["caps"]} H caps', flush=True)
+
+    # ---- AmberTools
+    _run(['antechamber', '-i', 'fragment.mol2', '-fi', 'mol2', '-o', 'fragment_bcc.mol2',
+          '-fo', 'mol2', '-c', 'bcc', '-nc', '0', '-m', '1', '-at', 'gaff2', '-rn', 'FRG', '-pf', 'y'],
+         amber, 'antechamber.log')
+    _run(['parmchk2', '-i', 'fragment_bcc.mol2', '-f', 'mol2', '-o', 'fragment.frcmod', '-s', '2'],
+         amber, 'parmchk2.log')
+    frcmod = (amber / 'fragment.frcmod').read_text()
+    if 'ATTN' in frcmod.upper():
+        raise AgentError('parmchk2 could not find reliable parameters for some terms (marked ATTN).',
+                         stage='parameterization', where=amber / 'fragment.frcmod',
+                         details=[l.strip() for l in frcmod.splitlines() if 'ATTN' in l.upper()][:5])
+    types, charges, notes_q = F.transfer(big, nb, classes, frag, amber / 'fragment_bcc.mol2')
+    F.write_mol2(amber / 'periodic.mol2', 'PERIODIC', residue, big.el, big.xyz, types, charges, bonds)
+    (amber / 'tleap.in').write_text(F.leap_input('periodic.mol2', 'fragment.frcmod', side,
+                                                 f'{residue}.prmtop', f'{residue}.inpcrd', residue))
+    _run(['tleap', '-f', 'tleap.in'], amber, 'tleap.log')
+    log = (amber / 'tleap.log').read_text()
+    match = re.search(r'Errors\s*=\s*(\d+)\s*;\s*Warnings\s*=\s*(\d+)', log)
+    prmtop, inpcrd = amber / f'{residue}.prmtop', amber / f'{residue}.inpcrd'
+    if not match or int(match.group(1)) or not prmtop.is_file():
+        raise AgentError('LEaP reported errors while building the periodic topology.', stage='topology',
+                         where=amber / 'tleap.log',
+                         details=[l.strip() for l in log.splitlines() if 'error' in l.lower()][:5])
+
+    # ---- Dynemol force field and inputs
+    from .dynemol_ff import export_dynemol
+    try:
+        psf, prm, _template = export_dynemol(prmtop, inpcrd, root / 'forcefield')
+    except (ValueError, NotImplementedError) as exc:
+        raise exc if isinstance(exc, AgentError) else AgentError(
+            str(exc), stage='forcefield_export', where=prmtop) from None
+    structure_pdb = root / 'input.pdb'
+    write_dynemol_pdb(structure_pdb, big, types, residue)
+    card = root / 'card.inpt'
+    write_framework_card(card, residue, big.n, temperature, cutoff, damping, periodic)
+    from .card_validation import validate_card
+    result = validate_card(card, structure_pdb, system_kind='periodic')
+    if not result.ok:
+        raise AgentError('Card validation failed.', stage='card', where=card, details=result.errors)
+
+    mass = sum(MASS[e] for e in big.el)
+    area = float(side[0] * side[1])
+    (L0, ang0) = source.lengths_angles()
+    manifest = dict(
+        kind='framework', residue=residue, structure_source=str(Path(structure).resolve()),
+        source_cell=dict(lengths_A=L0, angles_deg=ang0, atoms=source.n),
+        conversion=notes, supercell=list(reps), atoms=big.n,
+        elements=dict(Counter(big.el)), box_A=side.tolist(), periodic=list(periodic),
+        areal_density_mg_m2=mass / NA * 1e3 / (area * 1e-20), mass_g_mol=mass,
+        bonds=len(bonds), bonds_across_boundary=crossing, symmetry_classes=len(set(classes)),
+        fragment=dict(atoms=len(frag['el']), caps=frag['caps'], cap_shell=F.CAP_SHELL,
+                      elements=dict(fc)),
+        charge_transfer=notes_q, net_charge=float(np.sum(charges)),
+        tleap_warning_count=int(match.group(2)), card_warnings=list(result.warnings),
+        temperature_K=temperature, ensemble='NVT', cutoff_radius_A=cutoff,
+        damping_wolf_per_A=damping, forcefield_files=['input.prm', psf.name],
+        files={str(p.relative_to(root)): checksum(p) for p in
+               (structure_pdb, card, psf, prm, prmtop, inpcrd, amber / 'fragment_bcc.mol2',
+                amber / 'fragment.frcmod', amber / 'periodic.mol2', amber / 'tleap.in')})
+    (root / 'preparation.json').write_text(json.dumps(manifest, indent=2) + '\n')
+    for label, value in [
+            ('cell', f'{source.n} atoms, |a| {L0[0]:.3f} |b| {L0[1]:.3f} A, gamma {ang0[2]:.2f}'),
+            *[('', n) for n in notes],
+            ('box', f'{" x ".join(f"{x:.3f}" for x in side)} A, supercell {reps[0]}x{reps[1]}, '
+                    f'{big.n} atoms, PBC {list(periodic)}'),
+            ('bonds', f'{len(bonds)} ({crossing} across the boundary), '
+                      f'{len(set(classes))} symmetry classes'),
+            ('charges', notes_q[0]),
+            *[('', n) for n in notes_q[1:]],
+            ('ensemble', f'NVT {temperature:g} K, cutoff {cutoff:g} A, Wolf {damping:g}'),
+            ('record', report.short(root / 'preparation.json'))]:
+        print(f'    {label:<19}{value}', flush=True)
+    return manifest

@@ -731,6 +731,20 @@ def main():
     subs = parser.add_subparsers(dest='phase', required=True)
     c = subs.add_parser('check-env', help='list the Python packages, programs and launcher found')
     c.add_argument('--launcher', default=None, help='Dynemol launcher script (default: $DYNEMOL_AGENT_LAUNCHER)')
+    f = subs.add_parser('prepare-framework',
+                        help='periodic 2D framework (COF layer) for NVT: fragment charges, GAFF2, Dynemol inputs')
+    f.add_argument('structure', type=Path, help='unit cell: PDB with CRYST1, CIF, or XYZ with --cell')
+    f.add_argument('--output', required=True, type=Path)
+    f.add_argument('--cell', nargs='+', metavar='X',
+                   help='cell for an XYZ file: a b c [alpha beta gamma], or a CP2K input with &CELL')
+    f.add_argument('--spacer', type=float, default=30.,
+                   help='c length in A; the layer is centred in it (default 30)')
+    f.add_argument('--supercell', type=int, nargs=2, metavar=('NX', 'NY'),
+                   help='in-plane replication of the orthorhombic cell (default: smallest above 2x cutoff)')
+    f.add_argument('--residue', default='COF')
+    f.add_argument('--temperature', type=float, default=300.)
+    f.add_argument('--cutoff', type=float, default=12.)
+    f.add_argument('--damping-wolf', type=float, default=DEFAULT_DAMPING_WOLF)
     p = subs.add_parser('prepare')
     p.add_argument('--smiles', help='Mode 1: SMILES of one neutral molecule (RDKit -> GAFF2 via AmberTools)')
     p.add_argument('--output', required=True, type=Path)
@@ -870,6 +884,20 @@ def _mode2_kwargs(parser, a, tolerance, seed):
 
 
 def _dispatch(parser, a):
+    if a.phase == 'prepare-framework':
+        from .framework_prepare import prepare_framework
+        cell = None
+        if a.cell:
+            try:
+                cell = [float(x) for x in a.cell]
+            except ValueError:
+                cell = a.cell[0]
+            if isinstance(cell, list) and len(cell) not in (3, 6):
+                parser.error('--cell takes a b c [alpha beta gamma] or a CP2K input file')
+        prepare_framework(a.structure, a.output, cell=cell, spacer=a.spacer, supercell=a.supercell,
+                          residue=a.residue, temperature=a.temperature, cutoff=a.cutoff,
+                          damping=a.damping_wolf)
+        return
     if a.phase == 'check-env':
         from .check_env import check_environment
         sys.exit(1 if check_environment(a.launcher) else 0)

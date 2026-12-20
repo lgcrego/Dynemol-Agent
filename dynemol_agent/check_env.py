@@ -6,10 +6,11 @@ import shutil
 from .dynemol import LAUNCHER_ENV
 
 PYTHON = [('numpy', 'all'), ('scipy', 'all'), ('matplotlib', 'figures'),
-          ('rdkit', 'Mode 1; Mode 2 species built from a PSF'), ('parmed', 'Mode 1')]
+          ('rdkit', 'Mode 1; Mode 2 species built from a PSF'), ('parmed', 'Mode 1, prepare-framework')]
 PROGRAMS = [('packmol', 'packing (Mode 1; Mode 2 without --structure)'),
-            ('antechamber', 'Mode 1 (AmberTools)'), ('parmchk2', 'Mode 1 (AmberTools)'),
-            ('tleap', 'Mode 1 (AmberTools)')]
+            ('antechamber', 'Mode 1, prepare-framework (AmberTools)'),
+            ('parmchk2', 'Mode 1, prepare-framework (AmberTools)'),
+            ('tleap', 'Mode 1, prepare-framework (AmberTools)')]
 
 
 def check_environment(launcher=None, out=print):

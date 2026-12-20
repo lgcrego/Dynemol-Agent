@@ -123,7 +123,7 @@ The suite has 159 tests. Tests that need RDKit or ParmEd are skipped where these
 
 | Path | Purpose |
 |---|---|
-| `dynemol_agent/` | Python package (25 modules) implementing preparation, execution, analysis and control |
+| `dynemol_agent/` | Python package (27 modules) implementing preparation, execution, analysis and control |
 | `tests/` | Regression tests and explicit scientific validation scripts |
 | `tests/fixtures/` | Reference topologies and coordinates, including CLB impropers |
 | `overrides/` | Validated supplementary GAFF2 parameters (`DMS.frcmod` for DMSO), suggested by name when needed |
@@ -326,6 +326,26 @@ Consequences downstream:
 - **Thermostat (pure DWFF water).** Dynemol uses the atomic thermostat when every molecule is DWFF (`Berendsen.f`). `relax-internal-T` is then recorded as `not_required` and skipped; thermalization screens the (atomic) temperature, pressure, density and potential energy, and the internal-temperature criterion does not apply.
 - **Mixtures with ordinary molecules (thermal groups).** With DWFF water and other species together (e.g. HOH + ACN), Dynemol keeps the molecular thermostat and treats every DWFF atom as a *thermal group* of its own, while each ordinary molecule is one group (its centre of mass). The same groups are used for the thermostat, the kinetic part of the pressure, the virial (group-centre separations) and the barostat scaling (DWFF atoms scaled individually, other molecules rigidly), so the pressure is consistent: DWFF forces act between groups and enter the virial in full, bonded forces of ordinary molecules act within a group and do not. `thermal_metadata.dat` reports `thermal_groups` and `dwff_atom_groups`, and `temperature_dof = 3 × thermal_groups`. The agent uses the same groups: the warm start and `relax-internal-T` split velocities by group (water atoms have no internal part and keep their velocities), and the internal temperature is that of the ordinary molecules only. Requires a Dynemol build with the thermal-group changes in `Berendsen.f`, `barostat.f` and `MM_forces/f_inter_nonbonding.f`; with an older build the mixture's pressure is inconsistent (atomic kinetic energy against a molecular virial).
 - **Proton transfer.** When a proton changes oxygen, Dynemol gives it the residue number of its new oxygen. For DWFF runs the continuation, run validation and production-input checks compare atom serial, type, residue name and fragment, not residue numbers, and every continuation keeps the original residue numbering (one OX and two HX per molecule, as in the card) with the final-frame coordinates; Dynemol reassigns protons to their nearest oxygen itself.
+
+### 5.8 Periodic frameworks (2D COF layers, NVT)
+
+`prepare-framework` prepares one covalent framework layer, periodic in the plane, for NVT at a fixed cell (experimental or DFT). Organic frameworks stay in NVT: Dynemol's bonded routines add no virial, so the pressure of a bonded solid is not defined.
+
+```bash
+dynemol-agent prepare-framework cell.cif --output COF1
+dynemol-agent prepare-framework cell.xyz --cell cp2k.inp --output COF1     # vectors from &CELL
+dynemol-agent prepare-framework cell.xyz --cell 22.59 22.58 30 90 90 120 --output COF1
+```
+
+Steps:
+
+1. **Cell.** PDB with `CRYST1`, CIF (symmetry operations applied) or XYZ with `--cell`. The layer must lie in the ab plane with c normal to it. A hexagonal cell (γ ≈ 120° or 60°, |a| ≈ |b|) becomes the orthorhombic cell a × (a + 2b), twice the atoms; a small residual skew of a nearly hexagonal cell is removed and reported. c is set by `--spacer` (default 30 Å, at least 10 Å of vacuum) with the layer at c/2, and the card uses `PBC = [ 1 , 1 , 0 ]`. The cell is replicated in plane until both sides exceed twice the cutoff (`--supercell NX NY` overrides).
+2. **Fragment.** Bonds are found on the periodic graph and atoms are grouped into symmetry classes (Weisfeiler–Lehman refinement). The framework is split into units at single bonds between a ring system and atoms outside it (aryl–imine, aryl–aryl …). From the largest unit, whole units are added shell by shell; pendant groups (–C≡N …) and the chains next to an included ring (–CH=N–) come with it, so caps sit on chain atoms (–N=CH₂) and no ring loses a substituent. Growth stops when every class has an atom more than three bonds from every H cap. The fragment must be closed shell.
+3. **Charges and types.** antechamber (AM1-BCC, GAFF2) and parmchk2 run on the fragment. Types and charges go to the cell by class, from fragment atoms beyond the three-bond cap shell only (class mean; mixed types or a charge spread above 0.02 e are reported). The cell is neutralized by a uniform shift, reported in the record.
+4. **Topology.** `amber/periodic.mol2` holds every bond, including those across the boundary; tleap with `set COF box` gives the prmtop (its long-bond warnings for the crossing bonds are expected). `export_dynemol` writes `input.prm` (with `FF-sets 2 2.0 1.2`, the GAFF2 1–4 rules) and `COF.psf`; `input.pdb` uses the GAFF2 types as atom names.
+5. **Card.** NVT (no `pressure_relaxation_time`), Berendsen τ_T 0.1 ps, dt 0.2 fs, 2 ps. One molecule of many atoms, so Dynemol uses the atomic thermostat.
+
+Relaxation and thermalization of frameworks (temperature and potential-energy screening from `nuclear_dyn.dat`) are not yet part of `run-all`.
 
 ## 6. Preliminary relaxation
 
@@ -606,11 +626,11 @@ for warning in result.warnings:
 
 For a custom continuation from a validated source, `dynemol_agent.continuation.prepare_continuation(previous, workdir, forcefield_files, duration_ps=..., steps=..., system_kind='periodic')` assembles a new directory from the endpoint. Then inspect and run separately. `dynemol_agent.workflow.Stage` and `run_workflow` support a prescribed multi-stage protocol. Review the source signatures and tests for advanced use; these research interfaces are not a stable public API contract.
 
-### 11.2 Module inventory (25 modules)
+### 11.2 Module inventory (27 modules)
 
 | Subsystem | Modules (under `dynemol_agent/`, suffix `.py` omitted) |
 |---|---|
-| Structure and parameterization | `smiles_to_pdb`, `psf_geometry`, `pdb_utils`, `packmol`, `ambertools`, `dynemol_ff`, `prepare_dynemol` |
+| Structure and parameterization | `smiles_to_pdb`, `psf_geometry`, `pdb_utils`, `packmol`, `ambertools`, `dynemol_ff`, `prepare_dynemol`, `framework`, `framework_prepare` |
 | Engine integration | `dynemol`, `card_validation`, `continuation`, `run_validation` |
 | Workflow orchestration | `liquid_workflow`, `workflow`, `relax_internal_T`, `thermalization`, `production_input`, `workflow_history` |
 | Physical analysis and screening | `analysis`, `thermal`, `equilibration` |
