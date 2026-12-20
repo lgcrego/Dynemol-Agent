@@ -138,29 +138,31 @@ C1 C 0.33333 0.66667 0.5
     c = F.read_cell(cif)
     assert c.n == 2 and np.isclose(c.lengths_angles()[1][2], 120)
     xyz = tmp_path / 'g.xyz'
-    xyz.write_text('2\n\nC 0 1.42028 10\nC 1.23 0.71014 10\n'
-                   'A 2.46 0 0\nB -1.23 2.130422 0\nC 0 0 20\n')
+    xyz.write_text('2\ngraphene\nT_a 2.46 0 0\nT_b -1.23 2.130422 0\nT_c 0 0 20\n'
+                   'C 0 1.42028 10\nC 1.23 0.71014 10\n')
     g = F.read_cell(xyz)
     assert g.n == 2 and np.isclose(g.lengths_angles()[1][2], 120, atol=1e-3)
 
 
-@pytest.mark.parametrize('tail, comment, message', [
-    ('', '', 'no cell'),
-    ('A 2.46 0 0\nB -1.23 2.130422 0\n', '', 'exactly the three'),
-    ('A 2.46 0 0\nC 0 0 20\nB -1.23 2.130422 0\n', '', 'exactly the three'),
-    ('A 2.46 0 0\nB -1.23 2.130422 0\nC 0 0 20\n', 'Lattice="2.5 0 0 -1.23 2.130422 0 0 0 20"', 'disagree'),
+GOOD = ['T_a 2.46 0 0', 'T_b -1.23 2.130422 0', 'T_c 0 0 20']
+ATOMS = ['C 0 1.42028 10', 'C 1.23 0.71014 10']
+
+
+@pytest.mark.parametrize('lines, message', [
+    (['2', 'x'] + ATOMS, 'lines 3-5'),                                     # no cell
+    (['2', 'x'] + GOOD[:2] + ATOMS, 'lines 3-5'),                          # T_c missing
+    (['2', 'x', GOOD[0], GOOD[2], GOOD[1]] + ATOMS, 'lines 3-5'),          # order
+    (['2', 'x'] + ATOMS + GOOD, 'lines 3-5'),                              # cell after atoms
+    (['2', 'x', 'A 2.46 0 0', 'B -1.23 2.130422 0', 'C 0 0 20'] + ATOMS, 'lines 3-5'),
+    (['2', 'x'] + GOOD + ATOMS[:1], '2 atoms announced'),
+    (['2', 'x'] + GOOD + ATOMS + ['C 0 0 0'], '2 atoms announced'),
+    (['2', 'x', 'T_a 2.46 0 0', 'T_b 4.92 0 0', 'T_c 0 0 20'] + ATOMS, 'dependent'),
 ])
-def test_xyz_cell_errors(tmp_path, tail, comment, message):
+def test_xyz_cell_errors(tmp_path, lines, message):
     xyz = tmp_path / 'g.xyz'
-    xyz.write_text(f'2\n{comment}\nC 0 1.42028 10\nC 1.23 0.71014 10\n{tail}')
+    xyz.write_text('\n'.join(lines) + '\n')
     with pytest.raises(AgentError, match=message):
         F.read_cell(xyz)
-
-
-def test_xyz_lattice_line_alone(tmp_path):
-    xyz = tmp_path / 'g.xyz'
-    xyz.write_text('2\nLattice="2.46 0 0 -1.23 2.130422 0 0 0 20"\nC 0 1.42028 10\nC 1.23 0.71014 10\n')
-    assert F.read_cell(xyz).n == 2
 
 
 def test_pdb_without_cryst1_or_elements(tmp_path):
@@ -176,7 +178,7 @@ def test_pdb_without_cryst1_or_elements(tmp_path):
 
 def test_duplicate_atoms_are_refused(tmp_path):
     xyz = tmp_path / 'd.xyz'
-    xyz.write_text('2\n\nC 0 0 10\nC 10.2 0 10\nA 10 0 0\nB 0 10 0\nC 0 0 20\n')
+    xyz.write_text('2\n\nT_a 10 0 0\nT_b 0 10 0\nT_c 0 0 20\nC 0 0 10\nC 10.2 0 10\n')
     with pytest.raises(AgentError, match='closer than'):
         F.read_cell(xyz)
 

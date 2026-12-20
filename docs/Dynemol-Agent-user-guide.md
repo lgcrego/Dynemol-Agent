@@ -341,19 +341,21 @@ The structure comes in **one file** holding coordinates, elements and cell; anyt
 |---|---|---|---|
 | PDB | `CRYST1` (a along x, b in the xy plane: the PDB convention) | ATOM/HETATM with elements in columns 77–78 | no `CRYST1`; an atom without an element |
 | CIF | `_cell_length_*`, `_cell_angle_*` | `_atom_site_fract_*`; symmetry operations applied | cell or site loop missing; partial occupancy or disorder |
-| XYZ | three lines `A ax ay az`, `B …`, `C …` right after the atoms, or `Lattice="…"` on line 2 | `element x y z` | no cell; the vector lines incomplete or out of order; both forms present and different |
+| XYZ | lattice vectors on lines 3–5: `T_a ax ay az`, `T_b …`, `T_c …` | `element x y z`, after the vectors | lines 3–5 not exactly `T_a`, `T_b`, `T_c` with three numbers each; atom count differs from line 1 |
 
 ```
 72
 tb-dd-h: PBE0 geometry
+T_a   22.58861885     0.00000000     0.00000000
+T_b  -11.30484324    19.54195398     0.00000000
+T_c    0.00000000     0.00000000    30.00000000
 H     -0.32008763     5.20395021    15.14325810
 ...
-A    22.58861885     0.00000000     0.00000000
-B   -11.30484324    19.54195398     0.00000000
-C     0.00000000     0.00000000    30.00000000
 ```
 
-Viewers read the atom count on line 1 and ignore the vector lines, so the file still opens in VMD, Jmol or ASE. Atoms closer than 0.5 Å (duplicates) are refused. When the bond graph shows unusual coordination, the message says whether hydrogen atoms are missing or whether the coordinates do not match the cell orientation.
+`T_a`, `T_b`, `T_c` are the lattice vectors a, b, c in Cartesian components (Å); in a hexagonal cell `T_b` has an x component. The order follows Dynemol's own `xyz.dat` (atom count, comment, cell, atoms). Molecular viewers do not read this layout; `sed '3,5d' cell.xyz` gives a standard XYZ for them.
+
+Atoms closer than 0.5 Å (duplicates) are refused. When the bond graph shows unusual coordination, the message says whether hydrogen atoms are missing or whether the coordinates do not match the cell orientation.
 
 Steps:
 

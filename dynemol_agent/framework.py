@@ -186,51 +186,41 @@ def read_cif(path):
     return Cell(el, np.array(fr) @ M, M)
 
 
-XYZ_LAYOUT = ('N\ncomment\n<N lines: element x y z>\nA ax ay az\nB bx by bz\nC cx cy cz\n'
-              '(or Lattice="ax ay az bx by bz cx cy cz" on the comment line)')
+XYZ_LAYOUT = ('N\ncomment\nT_a ax ay az\nT_b bx by bz\nT_c cx cy cz\n<N lines: element x y z>')
 
 
 def read_xyz(path):
-    """XYZ with the cell: A/B/C vector lines after the atoms, or Lattice="..." on line 2."""
-    lines = [l for l in open(path).read().splitlines()]
+    """XYZ with the cell on lines 3-5: T_a, T_b, T_c lattice vectors, then the atoms."""
+    lines = open(path).read().splitlines()
     bad = lambda why: AgentError(f'{path}: {why}', stage='input',
                                  fix='expected layout:\n' + XYZ_LAYOUT)
     try:
         n = int(lines[0].split()[0])
     except (IndexError, ValueError):
         raise bad('line 1 must hold the number of atoms.') from None
-    if len(lines) < 2 + n:
-        raise bad(f'{n} atoms announced, {max(len(lines) - 2, 0)} lines follow.')
+    vec = [l.split() for l in lines[2:5]]
+    if [w[0] if w else '' for w in vec] != ['T_a', 'T_b', 'T_c'] or any(len(w) != 4 for w in vec):
+        raise bad('lines 3-5 must be the lattice vectors T_a, T_b, T_c, three numbers each.')
+    try:
+        vectors = np.array([[float(x) for x in w[1:]] for w in vec])
+    except ValueError:
+        raise bad('a lattice vector line has a non-numeric value.') from None
+    if abs(np.linalg.det(vectors)) < 1e-6:
+        raise bad('the lattice vectors are linearly dependent.')
+    body = lines[5:]
+    atoms = [l for l in body if l.strip()]
+    if len(atoms) != n:
+        raise bad(f'{n} atoms announced on line 1, {len(atoms)} atom lines follow the vectors.')
     el, xyz = [], []
-    for k, l in enumerate(lines[2:2 + n], 3):
+    for k, l in enumerate(atoms):
         w = l.split()
         try:
+            if len(w) != 4:
+                raise ValueError
             xyz.append([float(x) for x in w[1:4]])
             el.append(re.match(r'[A-Za-z]{1,2}$', w[0]).group(0))
-        except (IndexError, ValueError, AttributeError):
-            raise bad(f'line {k} is not "element x y z".') from None
-    vectors = None
-    rest = [l.split() for l in lines[2 + n:] if l.strip()]
-    if rest:
-        if len(rest) != 3 or [w[0].upper() for w in rest] != ['A', 'B', 'C'] or any(len(w) != 4 for w in rest):
-            raise bad('the lines after the atoms must be exactly the three cell vectors A, B, C.')
-        try:
-            vectors = np.array([[float(x) for x in w[1:]] for w in rest])
-        except ValueError:
-            raise bad('a cell vector line has a non-numeric value.') from None
-    m = re.search(r'Lattice="([^"]+)"', lines[1])
-    if m:
-        try:
-            lattice = np.array([float(x) for x in m.group(1).split()]).reshape(3, 3)
-        except ValueError:
-            raise bad('Lattice="..." must hold nine numbers.') from None
-        if vectors is not None and not np.allclose(lattice, vectors, atol=1e-4):
-            raise bad('Lattice="..." and the A/B/C lines disagree.')
-        vectors = lattice
-    if vectors is None:
-        raise bad('no cell: the file has neither A/B/C vector lines nor Lattice="...".')
-    if abs(np.linalg.det(vectors)) < 1e-6:
-        raise bad('the cell vectors are linearly dependent.')
+        except (ValueError, AttributeError):
+            raise bad(f'atom line {k + 1} is not "element x y z": {l.strip()!r}') from None
     return Cell(el, xyz, vectors)
 
 
@@ -246,7 +236,7 @@ def read_cell(path):
         cell = read_xyz(path)
     else:
         raise AgentError(f'{path}: unknown structure format.', stage='input',
-                         fix='use .pdb (with CRYST1), .cif, or .xyz with the cell vectors.')
+                         fix='use .pdb (with CRYST1), .cif, or .xyz with T_a/T_b/T_c on lines 3-5.')
     check_overlaps(cell)
     return cell
 
