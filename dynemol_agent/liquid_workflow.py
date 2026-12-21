@@ -732,14 +732,14 @@ def main():
     c = subs.add_parser('check-env', help='list the Python packages, programs and launcher found')
     c.add_argument('--launcher', default=None, help='Dynemol launcher script (default: $DYNEMOL_AGENT_LAUNCHER)')
     f = subs.add_parser('prepare-framework',
-                        help='periodic 2D framework (COF layer) for NVT: fragment charges, GAFF2, Dynemol inputs')
+                        help='periodic covalent framework for NVT (cell from the file): fragment charges, GAFF2, Dynemol inputs')
     f.add_argument('structure', type=Path,
                    help='unit cell in one file: PDB with CRYST1, CIF, or XYZ with A/B/C vector lines')
     f.add_argument('--output', required=True, type=Path)
-    f.add_argument('--spacer', type=float, default=30.,
-                   help='c length in A; the layer is centred in it (default 30)')
-    f.add_argument('--supercell', type=int, nargs=2, metavar=('NX', 'NY'),
-                   help='in-plane replication of the orthorhombic cell (default: smallest above 2x cutoff)')
+    f.add_argument('--supercell', type=int, nargs='+', metavar='N',
+                   help='replication of the orthorhombic cell, one number per periodic axis '
+                        '(default: fewest atoms for a 10-12 A cutoff)')
+    f.add_argument('--seed', type=int, help='random seed for the Maxwell-Boltzmann velocities')
     f.add_argument('--residue', default='COF')
     f.add_argument('--temperature', type=float, default=300.)
     f.add_argument('--cutoff', type=float,
@@ -886,7 +886,7 @@ def _mode2_kwargs(parser, a, tolerance, seed):
 def _dispatch(parser, a):
     if a.phase == 'prepare-framework':
         from .framework_prepare import prepare_framework
-        prepare_framework(a.structure, a.output, spacer=a.spacer, supercell=a.supercell,
+        prepare_framework(a.structure, a.output, supercell=a.supercell, seed=a.seed,
                           residue=a.residue, temperature=a.temperature, cutoff=a.cutoff,
                           damping=a.damping_wolf)
         return

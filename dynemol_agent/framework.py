@@ -1,10 +1,11 @@
-"""Periodic covalent frameworks (2D COF layers): cell, fragment and charge transfer.
+"""Periodic covalent frameworks (COF layers, stacks, 3D nets): cell, fragment and charges.
 
 Antechamber cannot type or charge an infinite structure, so the route is:
 
-  1. read the cell (PDB with CRYST1, CIF, or XYZ plus a cell), convert a
-     hexagonal cell to its orthorhombic supercell (a, a+2b: twice the atoms),
-     replicate in plane and set the c spacer;
+  1. read the structure and its cell from one file (PDB with CRYST1, CIF, or
+     XYZ with T_a/T_b/T_c), find the smallest orthorhombic supercell (Dynemol
+     takes orthorhombic boxes only), read the periodicity of each axis from
+     the structure, and replicate for the cutoff;
   2. cut a finite, H-capped fragment from the periodic bond graph by whole
      units (ring systems and the chains between them), large enough that
      every symmetry class of the framework has an atom more than CAP_SHELL
@@ -257,100 +258,152 @@ def check_overlaps(cell, dmin=0.5):
 
 
 # --------------------------------------------------------------- cell shape
-def smallest_orthorhombic(a2, b2, angle_tol=0.1, span=3):
-    """Integer combinations (m1, n1), (m2, n2) of the in-plane vectors that
-    give orthogonal vectors (within angle_tol degrees) with the smallest area;
-    among equal areas, the longest shorter side. Returns the 2x2 integer
-    matrix or None (oblique lattice)."""
+def smallest_orthorhombic(M, angle_tol=0.1, span=3):
+    """Integer matrix T (rows: combinations of a, b, c) whose vectors T @ M are
+    mutually orthogonal within angle_tol degrees, with the smallest |det T|;
+    among equal volumes, the longest shortest side, then the combination
+    closest to the original vectors. None when no such cell exists within
+    |n| <= span (e.g. an oblique lattice or an irrational stacking offset)."""
+    rng = range(-span, span + 1)
+    ints = np.array([(i, j, k) for i in rng for j in rng for k in rng if (i, j, k) != (0, 0, 0)])
+    vec = ints @ M
+    norm = np.linalg.norm(vec, axis=1)
+    cosines = np.abs(vec @ vec.T) / np.outer(norm, norm)
+    ortho = cosines <= np.sin(np.radians(angle_tol))
     best = None
-    combos = [(m, n) for m in range(-span, span + 1) for n in range(-span, span + 1) if (m, n) != (0, 0)]
-    for p in combos:
-        v1 = p[0] * a2 + p[1] * b2
-        for q in combos:
-            det = p[0] * q[1] - p[1] * q[0]
-            if det <= 0:
+    for i in range(len(ints)):
+        for j in np.nonzero(ortho[i])[0]:
+            if j <= i:
                 continue
-            v2 = q[0] * a2 + q[1] * b2
-            cosang = abs(v1 @ v2) / np.linalg.norm(v1) / np.linalg.norm(v2)
-            if cosang > np.sin(np.radians(angle_tol)):
-                continue
-            short = min(np.linalg.norm(v1), np.linalg.norm(v2))
-            key = (det, -round(short, 3), round(cosang, 6), p != (1, 0), abs(p[0]) + abs(p[1]), -p[0], -q[1])
-            if best is None or key < best[0]:
-                best = (key, np.array([p, q]))
-    return None if best is None else best[1]
+            for k in np.nonzero(ortho[i] & ortho[j])[0]:
+                if k <= j:
+                    continue
+                T = ints[[i, j, k]]
+                det = int(round(np.linalg.det(T)))
+                if det == 0:
+                    continue
+                rows = {tuple(abs(x) for x in r) for r in T}
+                keep = 4 * ((1, 0, 0) in rows) + 2 * ((0, 1, 0) in rows) + ((0, 0, 1) in rows)
+                key = (abs(det), -round(float(min(norm[[i, j, k]])), 3), -keep,
+                       int(np.abs(T).sum()))
+                if best is None or key < best[0]:
+                    best = (key, T)
+    if best is None:
+        return None
+    T = best[1]
+    # order the rows like a, b, c as far as possible, right-handed
+    perm = []
+    for c in range(3):
+        r = max((r for r in range(3) if r not in perm),
+                key=lambda r: (abs(T[r, c]), -int(np.abs(T[r]).sum()), -r))
+        perm.append(r)
+    T = T[perm]
+    for r in range(3):
+        if T[r, r] < 0 or (T[r, r] == 0 and T[r].sum() < 0):
+            T[r] = -T[r]
+    if np.linalg.det(T) < 0:
+        T[2] = -T[2]
+    return T
 
 
-def to_layer_orthorhombic(cell, *, spacer=None, angle_tol=0.1, strain_tol=0.05):
-    """Smallest orthorhombic cell for a layer in the ab plane, with c along z.
+def to_orthorhombic(cell, *, angle_tol=0.1, strain_tol=0.05):
+    """Smallest orthorhombic cell spanned by integer combinations of a, b, c.
 
-    The new in-plane vectors are integer combinations of a and b chosen by
-    smallest_orthorhombic (a rectangular cell is kept; a hexagonal one becomes
-    a x (a + 2b), twice the atoms). The small residual skew of a nearly
+    A rectangular cell is kept; a hexagonal layer becomes a x (a + 2b) (twice
+    the atoms); a stacking offset that fits a few layers gives a supercell.
+    The cell is rotated onto x, y, z and the small residual skew of a nearly
     orthogonal choice is removed by an affine map and reported.
-    spacer: new c (angstrom); the layer is centred at c/2.
     Returns (new Cell, notes).
     """
+    T = smallest_orthorhombic(cell.M, angle_tol)
     (la, lb, lc), (al, be, ga) = cell.lengths_angles()
-    notes = []
-    if abs(al - 90) > 1.0 or abs(be - 90) > 1.0 or abs(cell.M[2, 0]) + abs(cell.M[2, 1]) > 1e-3 \
-            or abs(cell.M[0, 2]) + abs(cell.M[1, 2]) > 1e-3:
-        raise AgentError(f'alpha = {al:.2f}, beta = {be:.2f}: the layer must lie in the xy plane '
-                         'with c along z.', stage='input', fix='give a, b in the xy plane and c along z.')
-    T = smallest_orthorhombic(cell.M[0, :2], cell.M[1, :2], angle_tol)
     if T is None:
-        raise AgentError(f'In-plane cell |a| = {la:.3f}, |b| = {lb:.3f} A, gamma = {ga:.3f}: '
-                         'no orthorhombic supercell exists (oblique lattice).', stage='input',
-                         fix='Dynemol needs an orthorhombic box; this layer would have to be strained.')
+        raise AgentError(f'Cell a {la:.3f}, b {lb:.3f}, c {lc:.3f} A, alpha {al:.2f}, beta {be:.2f}, '
+                         f'gamma {ga:.2f}: no orthorhombic supercell within three repeats.',
+                         stage='input', fix='Dynemol needs an orthorhombic box; this cell would have '
+                                            'to be strained (or the stacking offset is not commensurate).')
     det = int(round(abs(np.linalg.det(T))))
-    new = np.array([T[0, 0] * cell.M[0] + T[0, 1] * cell.M[1],
-                    T[1, 0] * cell.M[0] + T[1, 1] * cell.M[1], cell.M[2]])
+    new = T @ cell.M
     inv = np.linalg.inv(new)
-    fr0 = cell.frac()
-    span = int(np.abs(T).sum()) + 1
+    fr0 = cell.frac() % 1.0
+    span = int(np.abs(T).sum(axis=0).max()) + 1
+    rng = range(-span, span + 1)
     xyz, el = [], []
-    for i in range(-span, span + 1):
-        for j in range(-span, span + 1):
-            f = (fr0 + [i, j, 0]) @ cell.M @ inv
-            keep = np.all((f[:, :2] >= -1e-7) & (f[:, :2] < 1 - 1e-7), axis=1)
-            xyz += list(f[keep]); el += [cell.el[k] for k in np.nonzero(keep)[0]]
+    for i in rng:
+        for j in rng:
+            for k in rng:
+                f = (fr0 + [i, j, k]) @ cell.M @ inv
+                keep = np.all((f >= -1e-7) & (f < 1 - 1e-7), axis=1)
+                xyz += list(f[keep]); el += [cell.el[q] for q in np.nonzero(keep)[0]]
     if len(el) != det * cell.n:
         raise RuntimeError(f'internal: {len(el)} atoms in the supercell, expected {det * cell.n}')
     f = np.array(xyz)
-    if det == 1 and abs(ga - 90) <= angle_tol:
-        notes.append(f'rectangular cell (gamma {ga:.3f}) kept')
+    notes = []
+    if det == 1 and np.array_equal(np.abs(T), np.eye(3, dtype=int)) and \
+            max(abs(al - 90), abs(be - 90), abs(ga - 90)) <= angle_tol:
+        notes.append('orthorhombic cell kept')
     else:
-        notes.append(f'cell (gamma {ga:.3f}) -> orthorhombic ({T[0,0]:+d}a{T[0,1]:+d}b, '
-                     f'{T[1,0]:+d}a{T[1,1]:+d}b), {det}x atoms')
+        rows = ', '.join(''.join(f'{v:+d}{x}' for v, x in zip(r, 'abc') if v) for r in T)
+        notes.append(f'cell (alpha {al:.3f}, beta {be:.3f}, gamma {ga:.3f}) -> orthorhombic '
+                     f'({rows}), {det}x atoms')
+    # Gram-Schmidt frame: x along new a, y in the (a, b) plane, z normal
     ex = new[0] / np.linalg.norm(new[0])
-    ez = np.array([0., 0., 1.])
-    ey = np.cross(ez, ex)
-    Lx, Ly = float(new[0] @ ex), float(new[1] @ ey)
-    skew = float(new[1] @ ex)
-    if abs(skew) > strain_tol * Ly:
+    ey = new[1] - (new[1] @ ex) * ex
+    ey /= np.linalg.norm(ey)
+    ez = np.cross(ex, ey)
+    R = np.array([ex, ey, ez])
+    rot = new @ R.T                       # cell vectors in the new frame (lower triangular)
+    L = np.diag(rot).copy()
+    off = [rot[1, 0], rot[2, 0], rot[2, 1]]
+    worst = max(abs(off[0]) / L[1], abs(off[1]) / L[2], abs(off[2]) / L[2])
+    if worst > strain_tol:
         raise AgentError('Orthorhombic conversion would strain the cell too much.', stage='input')
-    if abs(skew) > 1e-6:
-        notes.append(f'residual in-plane skew {skew:+.4f} A over {Ly:.3f} A '
-                     f'({degrees(np.arctan2(abs(skew), Ly)):.3f} deg) removed')
-    Lz = float(new[2, 2])
-    z = f[:, 2] * Lz
-    if spacer is not None:
-        span_z = z.max() - z.min()
-        if spacer < span_z + 10:
-            raise AgentError(f'spacer {spacer} A leaves less than 10 A of vacuum '
-                             f'(layer thickness {span_z:.2f} A).', stage='input')
-        z = z + spacer / 2 - (z.max() + z.min()) / 2
-        Lz = float(spacer)
-        notes.append(f'c set to {Lz:.2f} A')
-    out = np.column_stack([f[:, 0] * Lx, f[:, 1] * Ly, z])
-    return Cell(el, out, np.diag([Lx, Ly, Lz])), notes
+    if max(abs(x) for x in off) > 1e-6:
+        notes.append(f'residual skew up to {max(abs(x) for x in off):.4f} A '
+                     f'({degrees(np.arctan(worst)):.3f} deg) removed')
+    return Cell(el, f * L, np.diag(L)), notes
+
+
+def to_bondable(cell, width=4.0):
+    """Replicate an orthorhombic cell until every side exceeds width
+    (bond search by minimum image needs it; stacking repeats can be ~3.4 A)."""
+    reps = [int(np.ceil(width / L)) if L <= width else 1 for L in np.diag(cell.M)]
+    return replicate(cell, *reps) if reps != [1, 1, 1] else cell
+
+
+def periodicity(cell, cutoff=None):
+    """Periodic flag per axis of an orthorhombic cell, read from the structure.
+
+    An axis is non-periodic only when no bond crosses its boundary and the
+    vacuum gap along it is longer than the cutoff (CUTOFF_TARGET, or a longer
+    explicit cutoff), so periodic images could not interact. Returns
+    (flags, notes).
+    """
+    big = to_bondable(cell)
+    nb = bond_graph(big)
+    limit = max(CUTOFF_TARGET, cutoff or 0.)
+    flags, notes = [], []
+    fr = big.frac()
+    for k, axis in enumerate('xyz'):
+        L = big.M[k, k]
+        crossing = any(s[k] for lst in nb for _, s in lst)
+        u = np.sort(fr[:, k] % 1.0)
+        gaps = np.diff(np.concatenate([u, [u[0] + 1]])) * L
+        gap = float(gaps.max())
+        periodic = crossing or gap <= limit
+        flags.append(1 if periodic else 0)
+        why = ('bonds cross the boundary' if crossing else
+               f'largest gap {gap:.2f} A <= {limit:g} A' if periodic else
+               f'no bonds across, vacuum gap {gap:.2f} A > {limit:g} A')
+        notes.append(f'{axis}: {"periodic" if periodic else "not periodic"} ({why})')
+    return tuple(flags), notes
 
 
 def centre_on_node(cell, periodic=(1, 1, 0)):
     """Dynemol's convention: origin at the box centre. The centroid of a node
-    (the largest unit with rings) goes to the origin, periodic coordinates are
-    folded into [-L/2, L/2), and the layer is centred at z = 0 when z is not
-    periodic. Atom order is kept. Returns (Cell, note)."""
+    (the largest unit with rings) goes to the origin, coordinates along
+    periodic axes are folded into [-L/2, L/2), and non-periodic axes are
+    centred at 0. Atom order is kept. Returns (Cell, note)."""
     nb = bond_graph(cell)
     unit, shift, _, ring_units = units(cell, nb)
     size = Counter(unit)
@@ -363,9 +416,15 @@ def centre_on_node(cell, periodic=(1, 1, 0)):
         if periodic[k]:
             xyz[:, k] -= L[k] * np.floor(xyz[:, k] / L[k] + 0.5)
         else:
+            # cut in the middle of the vacuum gap, then centre the slab at 0
+            u = np.sort(xyz[:, k] % L[k])
+            gaps = np.diff(np.concatenate([u, [u[0] + L[k]]]))
+            g = int(np.argmax(gaps))
+            cut = u[g] + gaps[g] / 2
+            xyz[:, k] = (xyz[:, k] - cut) % L[k]
             xyz[:, k] -= (xyz[:, k].max() + xyz[:, k].min()) / 2
-    return Cell(cell.el, xyz, cell.M), ('origin at the centre of a node; in-plane coordinates in '
-                                        '[-L/2, L/2), layer at z = 0')
+    return Cell(cell.el, xyz, cell.M), ('origin at the centre of a node; periodic coordinates in '
+                                        '[-L/2, L/2), non-periodic ones centred at 0')
 
 
 def replicate(cell, nx, ny, nz=1):
@@ -376,58 +435,69 @@ def replicate(cell, nx, ny, nz=1):
     return Cell(cell.el * len(shifts), xyz, cell.M * np.array([nx, ny, nz])[:, None])
 
 
-def replication_for_cutoff(cell, cutoff, periodic=(1, 1, 0)):
-    """Smallest (nx, ny, nz) so that every periodic side exceeds 2 * cutoff."""
-    L = np.diag(cell.M)
-    return tuple(int(np.ceil(2 * cutoff / L[k] + 1e-9)) if periodic[k] else 1 for k in range(3))
-
-
 CUTOFF_TARGET = 12.0   # A
-CUTOFF_FLOOR = 10.0    # A; below this, replicate instead of shortening
+CUTOFF_FLOOR = 10.0    # A; never shorter
 CUTOFF_MARGIN = 0.05   # A below half the shortest periodic side
 ALPHA_RC = 3.0         # Wolf damping times cutoff
 
 
-def electrostatics_plan(cell, *, cutoff=None, damping=None, supercell=None, periodic=(1, 1, 0)):
-    """Supercell, cutoff and Wolf damping for an orthorhombic cell.
+def replication_for_cutoff(cell, cutoff, periodic=(1, 1, 0)):
+    """Smallest (nx, ny, nz) with L/2 - CUTOFF_MARGIN >= cutoff on periodic axes."""
+    L = np.diag(cell.M)
+    return tuple(int(np.ceil(2 * (cutoff + CUTOFF_MARGIN) / L[k] - 1e-9)) if periodic[k] else 1
+                 for k in range(3))
 
-    Explicit values are kept. Without --cutoff the cutoff is the largest
-    allowed by the box (half the shortest periodic side, less a margin),
-    at most CUTOFF_TARGET; if that falls below CUTOFF_FLOOR the cell is
-    replicated for CUTOFF_TARGET instead. Without --damping-wolf the damping
-    is ALPHA_RC / cutoff. Returns (reps, cutoff, damping, notes).
+
+def _allowed_cutoff(L, reps, periodic):
+    side = min(L[k] * reps[k] for k in range(3) if periodic[k])
+    return float(np.floor((side / 2 - CUTOFF_MARGIN) * 10 + 1e-9) / 10)
+
+
+def electrostatics_plan(cell, *, cutoff=None, damping=None, supercell=None, periodic=(1, 1, 0)):
+    """Replication, cutoff and Wolf damping for an orthorhombic cell.
+
+    Without --cutoff and --supercell: among cutoffs from CUTOFF_TARGET down
+    to CUTOFF_FLOOR (0.1 A steps), the one needing the fewest atoms, and
+    among those the longest. --cutoff: replicate as needed. --supercell:
+    the longest cutoff it allows, at most CUTOFF_TARGET. Without
+    --damping-wolf the damping is ALPHA_RC / cutoff.
+    Returns (reps, cutoff, damping, notes).
     """
     L = np.diag(cell.M)
+    if not any(periodic):
+        raise AgentError('The structure is not periodic along any axis.', stage='input')
     notes = []
     if supercell:
-        reps = (int(supercell[0]), int(supercell[1]), 1)
+        reps = tuple(int(x) for x in supercell) + (1,) * (3 - len(supercell))
+        if cutoff is None:
+            allowed = _allowed_cutoff(L, reps, periodic)
+            if allowed < CUTOFF_FLOOR:
+                raise AgentError(f'--supercell {" ".join(map(str, reps[:len(supercell)]))} allows at most '
+                                 f'a {allowed:g} A cutoff, below the {CUTOFF_FLOOR:g} A floor.',
+                                 stage='input', fix='use a larger --supercell, or give --cutoff explicitly.')
+            cutoff = min(CUTOFF_TARGET, allowed)
+            notes.append(f'cutoff {cutoff:g} A (longest the --supercell allows, at most {CUTOFF_TARGET:g})')
+        else:
+            notes.append(f'cutoff {cutoff:g} A (given)')
     elif cutoff is not None:
         reps = replication_for_cutoff(cell, cutoff, periodic)
-    else:
-        reps = (1, 1, 1)
-    side = min(L[k] * reps[k] for k in range(3) if periodic[k])
-    if cutoff is None:
-        allowed = np.floor((side / 2 - CUTOFF_MARGIN) * 10) / 10
-        if allowed < CUTOFF_FLOOR and not supercell:
-            reps = replication_for_cutoff(cell, CUTOFF_TARGET, periodic)
-            side = min(L[k] * reps[k] for k in range(3) if periodic[k])
-            allowed = np.floor((side / 2 - CUTOFF_MARGIN) * 10) / 10
-            notes.append(f'cell too small for a {CUTOFF_FLOOR:g} A cutoff: replicated')
-        if allowed < CUTOFF_FLOOR:
-            raise AgentError(f'--supercell {reps[0]} {reps[1]} allows at most a {allowed:g} A cutoff, '
-                             f'below the {CUTOFF_FLOOR:g} A floor.', stage='input',
-                             fix='use a larger --supercell, or give --cutoff explicitly.')
-        cutoff = float(min(CUTOFF_TARGET, allowed))
-        notes.append(f'cutoff {cutoff:g} A ' + ('(target)' if cutoff == CUTOFF_TARGET
-                                                else f'(half the {side:.3f} A side, less {CUTOFF_MARGIN} A)'))
-    else:
         notes.append(f'cutoff {cutoff:g} A (given)')
+    else:
+        options = []
+        for tenth in range(int(CUTOFF_TARGET * 10), int(CUTOFF_FLOOR * 10) - 1, -1):
+            c = tenth / 10
+            r = replication_for_cutoff(cell, c, periodic)
+            options.append((int(np.prod(r)), -c, r))
+        n, negc, reps = min(options)
+        cutoff = -negc
+        notes.append(f'cutoff {cutoff:g} A (fewest atoms for a cutoff in '
+                     f'{CUTOFF_FLOOR:g}-{CUTOFF_TARGET:g} A, then the longest)')
     if damping is None:
         damping = round(ALPHA_RC / cutoff, 3)
         notes.append(f'damping {damping:g} 1/A (alpha*Rc = {ALPHA_RC:g})')
     else:
         notes.append(f'damping {damping:g} 1/A (given)')
-    return reps, cutoff, damping, notes
+    return reps, float(cutoff), damping, notes
 
 
 # -------------------------------------------------------------- bond graph
@@ -679,6 +749,22 @@ def _assemble(cell, nb, cut, unit, shift, members, chosen, image_of):
     return {'el': el, 'xyz': np.array(xyz), 'origin': origin,
             'capdist': [dist.get(k, 99) for k in range(len(el))],
             'bonds': sorted(bonds), 'caps': len(caps)}
+
+
+KB = 1.380649e-23        # J/K
+AMU = 1.66053906660e-27  # kg
+
+
+def maxwell_boltzmann(el, temperature, seed):
+    """Velocities in m/s (Dynemol's velocity_MM.inpt unit) at exactly
+    temperature with 3N - 3 degrees of freedom and no net momentum."""
+    from .framework_prepare import MASS
+    m = np.array([MASS[e] for e in el]) * AMU
+    rng = np.random.default_rng(seed)
+    v = rng.normal(size=(len(el), 3)) * np.sqrt(KB * temperature / m)[:, None]
+    v -= (m[:, None] * v).sum(axis=0) / m.sum()
+    t_now = (m[:, None] * v ** 2).sum() / ((3 * len(el) - 3) * KB)
+    return v * np.sqrt(temperature / t_now)
 
 
 def electron_count(el):

@@ -1,6 +1,8 @@
-"""`dynemol-agent prepare-framework`: a periodic 2D framework (COF layer) for Dynemol NVT.
+"""`dynemol-agent prepare-framework`: a periodic covalent framework for Dynemol NVT.
 
-cell -> orthorhombic supercell -> H-capped fragment -> antechamber (AM1-BCC,
+The cell in the structure file defines the solid: a layer with a vacuum gap,
+a stacked bulk, or a 3D framework. cell -> orthorhombic supercell ->
+periodicity per axis -> H-capped fragment -> antechamber (AM1-BCC,
 GAFF2) -> types and charges by symmetry class -> periodic mol2 -> tleap ->
 Dynemol force field (export_dynemol) -> input.pdb and an NVT card.
 """
@@ -18,7 +20,6 @@ from . import report
 from .errors import AgentError
 from .liquid_workflow import NA, card_real, check_electrostatics, checksum
 
-DEFAULT_SPACER_A = 30.0
 MASS = {'H': 1.008, 'B': 10.81, 'C': 12.011, 'N': 14.007, 'O': 15.999, 'F': 18.998,
         'Si': 28.085, 'P': 30.974, 'S': 32.06, 'Cl': 35.45, 'Br': 79.904}
 
@@ -45,7 +46,7 @@ thermal_relaxation_time = {tau_t_ps:g}
 cutoff_radius = {card_real(cutoff)}
 damping_Wolf = {card_real(damping)}
 driver_MM = MM_Dynamics
-read_velocities = false
+read_velocities = true
 MM_input_format = GAFF
 MM_log_step = 100
 MM_frame_step = 1000
@@ -72,9 +73,12 @@ def _run(command, workdir, log):
                          details=[str(exc)], fix=f'read {workdir / log}.') from None
 
 
-def prepare_framework(structure, output, *, spacer=DEFAULT_SPACER_A, supercell=None,
-                      residue='COF', temperature=300., cutoff=None, damping=None,
-                      periodic=(1, 1, 0)):
+def write_velocities(path, velocities):
+    Path(path).write_text(''.join(f'{v[0]:16.6f}{v[1]:16.6f}{v[2]:16.6f}\n' for v in velocities))
+
+
+def prepare_framework(structure, output, *, supercell=None, residue='COF', temperature=300.,
+                      cutoff=None, damping=None, seed=None):
     root = Path(output).resolve()
     if root.exists():
         raise AgentError('The output directory already exists; preparation never overwrites a run.',
@@ -92,7 +96,14 @@ def prepare_framework(structure, output, *, spacer=DEFAULT_SPACER_A, supercell=N
 
     # ---- cell
     source = F.read_cell(structure)
-    ortho, notes = F.to_layer_orthorhombic(source, spacer=spacer)
+    ortho, notes = F.to_orthorhombic(source)
+    periodic, notes_p = F.periodicity(ortho, cutoff)
+    if supercell and len(supercell) != sum(periodic):
+        raise AgentError(f'--supercell takes one number per periodic axis ({sum(periodic)} here: '
+                         f'{", ".join(a for a, p in zip("xyz", periodic) if p)}).', stage='input')
+    if supercell:
+        it = iter(supercell)
+        supercell = tuple(next(it) if p else 1 for p in periodic)
     reps, cutoff, damping, notes_e = F.electrostatics_plan(
         ortho, cutoff=cutoff, damping=damping, supercell=supercell, periodic=periodic)
     check_electrostatics(cutoff, damping)
@@ -107,8 +118,8 @@ def prepare_framework(structure, output, *, spacer=DEFAULT_SPACER_A, supercell=N
     if big.n > 99999:
         raise AgentError(f'{big.n} atoms overflow the PDB serial field.', stage='box')
     try:
-        return _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure,
-                        residue, temperature, periodic)
+        return _prepare(root, source, big, notes + notes_p, reps, cutoff, damping, notes_e,
+                        structure, residue, temperature, periodic, seed)
     except AgentError as exc:
         # keep the converted cell for inspection when preparation fails
         root.mkdir(parents=True, exist_ok=True)
@@ -118,7 +129,7 @@ def prepare_framework(structure, output, *, spacer=DEFAULT_SPACER_A, supercell=N
 
 
 def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure, residue,
-             temperature, periodic):
+             temperature, periodic, seed):
     side = np.diag(big.M)
     nb = F.bond_graph(big)
     F.check_valence(big, nb)
@@ -177,20 +188,31 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
     write_dynemol_pdb(structure_pdb, big, types, residue)
     card = root / 'card.inpt'
     write_framework_card(card, residue, big.n, temperature, cutoff, damping, periodic)
+    if seed is None:
+        seed = int.from_bytes(__import__('os').urandom(4), 'little')
+    velocities = root / 'velocity_MM.inpt'
+    write_velocities(velocities, F.maxwell_boltzmann(big.el, temperature, seed))
     from .card_validation import validate_card
-    result = validate_card(card, structure_pdb, system_kind='periodic')
+    result = validate_card(card, structure_pdb, velocities, system_kind='periodic')
     if not result.ok:
         raise AgentError('Card validation failed.', stage='card', where=card, details=result.errors)
 
     mass = sum(MASS[e] for e in big.el)
-    area = float(side[0] * side[1])
+    per = [side[k] for k in range(3) if periodic[k]]
+    if len(per) == 3:
+        density = dict(density_g_cm3=mass / NA / (float(np.prod(side)) * 1e-24))
+    elif len(per) == 2:
+        density = dict(areal_density_mg_m2=mass / NA * 1e3 / (float(np.prod(per)) * 1e-20))
+    else:
+        density = dict(linear_density_g_mol_per_A=mass / float(per[0]))
     (L0, ang0) = source.lengths_angles()
     manifest = dict(
         kind='framework', residue=residue, structure_source=str(Path(structure).resolve()),
         source_cell=dict(lengths_A=L0, angles_deg=ang0, atoms=source.n),
         conversion=notes, supercell=list(reps), atoms=big.n,
         elements=dict(Counter(big.el)), box_A=side.tolist(), periodic=list(periodic),
-        areal_density_mg_m2=mass / NA * 1e3 / (area * 1e-20), mass_g_mol=mass,
+        **density, mass_g_mol=mass, velocities=dict(file='velocity_MM.inpt', distribution='Maxwell-Boltzmann',
+                                                     temperature_K=temperature, seed=seed),
         bonds=len(bonds), bonds_across_boundary=crossing, symmetry_classes=len(set(classes)),
         fragment=dict(atoms=len(frag['el']), caps=frag['caps'], cap_shell=F.CAP_SHELL,
                       elements=dict(fc)),
@@ -199,21 +221,22 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
         temperature_K=temperature, ensemble='NVT', cutoff_radius_A=cutoff,
         damping_wolf_per_A=damping, electrostatics_choice=notes_e, forcefield_files=['input.prm', psf.name],
         files={str(p.relative_to(root)): checksum(p) for p in
-               (structure_pdb, card, psf, prm, prmtop, inpcrd, amber / 'fragment_bcc.mol2',
+               (structure_pdb, card, velocities, psf, prm, prmtop, inpcrd, amber / 'fragment_bcc.mol2',
                 amber / 'fragment.frcmod', amber / 'periodic.mol2', amber / 'tleap.in')})
     (root / 'preparation.json').write_text(json.dumps(manifest, indent=2) + '\n')
     for label, value in [
-            ('cell', f'{source.n} atoms, |a| {L0[0]:.3f} |b| {L0[1]:.3f} A, gamma {ang0[2]:.2f}'),
+            ('cell', f'{source.n} atoms, a {L0[0]:.3f} b {L0[1]:.3f} c {L0[2]:.3f} A, '
+                     f'alpha {ang0[0]:.2f} beta {ang0[1]:.2f} gamma {ang0[2]:.2f}'),
             *[('', n) for n in notes],
-            ('box', f'{" x ".join(f"{x:.3f}" for x in side)} A, supercell {reps[0]}x{reps[1]}, '
-                    f'{big.n} atoms, PBC {list(periodic)}'),
+            ('box', f'{" x ".join(f"{x:.3f}" for x in side)} A, supercell '
+                    f'{"x".join(map(str, reps))}, {big.n} atoms, PBC {list(periodic)}'),
             ('bonds', f'{len(bonds)} ({crossing} across the boundary), '
                       f'{len(set(classes))} symmetry classes'),
             ('charges', notes_q[0]),
             *[('', n) for n in notes_q[1:]],
             ('electrostatics', notes_e[0]),
             *[('', n) for n in notes_e[1:]],
-            ('ensemble', f'NVT {temperature:g} K'),
+            ('ensemble', f'NVT {temperature:g} K; Maxwell-Boltzmann velocities, seed {seed}'),
             ('record', report.short(root / 'preparation.json'))]:
         print(f'    {label:<19}{value}', flush=True)
     return manifest

@@ -32,7 +32,7 @@ def polyphenylene():
 
 def test_hexagonal_to_orthorhombic_doubles_atoms_and_keeps_bonds():
     c = graphene()
-    o, notes = F.to_layer_orthorhombic(c, spacer=None)
+    o, notes = F.to_orthorhombic(c)
     assert o.n == 4 and o.is_orthorhombic()
     assert np.allclose(np.diag(o.M)[:2], [2.46, 2.46 * math.sqrt(3)])
     with pytest.raises(AgentError, match='too small'):
@@ -44,17 +44,10 @@ def test_hexagonal_to_orthorhombic_doubles_atoms_and_keeps_bonds():
     assert any('orthorhombic' in n for n in notes)
 
 
-def test_spacer_centres_layer_and_rejects_thin_vacuum():
-    o, notes = F.to_layer_orthorhombic(graphene(), spacer=40.)
-    assert o.M[2, 2] == 40. and np.allclose(o.xyz[:, 2], 20.)
-    with pytest.raises(AgentError):
-        F.to_layer_orthorhombic(graphene(), spacer=5.)
-
-
 def test_oblique_cell_is_refused():
-    M = F.cell_from_parameters(3., 4., 20., 90, 90, 105)
-    with pytest.raises(AgentError):
-        F.to_layer_orthorhombic(F.Cell(['C'], [[0, 0, 10]], M))
+    M = F.cell_from_parameters(10., 13., 20., 90, 90, 97.3)
+    with pytest.raises(AgentError, match='no orthorhombic'):
+        F.to_orthorhombic(F.Cell(['C'], [[0, 0, 10]], M))
 
 
 def test_replication_for_cutoff():
@@ -65,7 +58,7 @@ def test_replication_for_cutoff():
 
 
 def test_fused_framework_has_no_cuttable_bond():
-    o, _ = F.to_layer_orthorhombic(graphene())
+    o, _ = F.to_orthorhombic(graphene())
     o = F.replicate(o, 2, 2)
     with pytest.raises(AgentError, match='no cuttable'):
         F.units(o, F.bond_graph(o))
@@ -214,39 +207,76 @@ C2 C 0.3 0.1 0.5 0.5
 ])
 def test_smallest_orthorhombic(a, b, gamma, det, short):
     M = F.cell_from_parameters(a, b, 20., 90, 90, gamma)
-    T = F.smallest_orthorhombic(M[0, :2], M[1, :2])
+    T = F.smallest_orthorhombic(M)
     assert int(round(np.linalg.det(T))) == det
-    v1, v2 = T @ M[:2, :2]
-    assert abs(v1 @ v2) < 1e-6
+    v = T @ M
+    assert abs(v[0] @ v[1]) < 1e-6 and abs(v[0] @ v[2]) < 1e-6 and abs(v[1] @ v[2]) < 1e-6
     if short:
-        assert np.isclose(min(np.linalg.norm(v1), np.linalg.norm(v2)), short)
+        assert np.isclose(np.linalg.norm(v[0]), short)       # a is kept when possible
     cell = F.Cell(['C'], [[0.3 * a, 0.2 * b, 10.]], M)
-    o, _ = F.to_layer_orthorhombic(cell)
+    o, _ = F.to_orthorhombic(cell)
     assert o.n == det and o.is_orthorhombic()
+
+
+@pytest.mark.parametrize('shift, layers', [(0.5, 2), (1 / 3, 3)])
+def test_slipped_stacking_gives_a_multilayer_cell(shift, layers):
+    M = np.array([[10., 0, 0], [0, 12., 0], [10. * shift, 0, 3.5]])
+    T = F.smallest_orthorhombic(M)
+    assert int(round(np.linalg.det(T))) == layers
+    o, notes = F.to_orthorhombic(F.Cell(['C'], [[1., 1., 1.]], M))
+    assert o.n == layers and np.isclose(o.M[2, 2], 3.5 * layers)
+
+
+def test_incommensurate_stacking_is_refused():
+    M = np.array([[10., 0, 0], [0, 12., 0], [1.37, 0, 3.5]])
+    assert F.smallest_orthorhombic(M) is None
 
 
 def test_oblique_lattice_has_no_orthorhombic_cell():
     M = F.cell_from_parameters(10., 13., 20., 90, 90, 97.3)
-    assert F.smallest_orthorhombic(M[0, :2], M[1, :2]) is None
-    with pytest.raises(AgentError, match='oblique'):
-        F.to_layer_orthorhombic(F.Cell(['C'], [[1, 1, 10]], M))
+    assert F.smallest_orthorhombic(M) is None
 
 
-def box(lx, ly):
-    return F.Cell(['C'], [[1, 1, 15]], np.diag([lx, ly, 30.]))
+def test_periodicity_from_the_cell():
+    chain = F.replicate(polyphenylene(), 3, 1)          # bonds along x; 12 A box in y and z
+    flags, notes = F.periodicity(chain)
+    assert flags == (1, 1, 1)                            # gaps in y, z ~10 A <= 12 A: images interact
+    wide = F.Cell(chain.el, chain.xyz, np.diag([chain.M[0, 0], 30., 30.]))
+    flags, notes = F.periodicity(wide)
+    assert flags == (1, 0, 0) and 'bonds cross' in notes[0] and 'vacuum gap' in notes[2]
+    stack = F.Cell(chain.el, chain.xyz[:, :] * [1, 1, 0] + [0, 0, 1.], np.diag([chain.M[0, 0], 30., 3.5]))
+    flags, _ = F.periodicity(stack)                     # stacking repeat 3.5 A: periodic in z
+    assert flags[0] == 1 and flags[2] == 1
 
 
-@pytest.mark.parametrize('lx, ly, kw, reps, cutoff, damping', [
-    (22.589, 39.084, {}, (1, 1, 1), 11.2, 0.268),        # shortened below 12
-    (30.0, 30.0, {}, (1, 1, 1), 12.0, 0.25),             # target
-    (15.0, 26.0, {}, (2, 1, 1), 12.0, 0.25),             # below floor: replicate
-    (22.589, 39.084, {'cutoff': 12.}, (2, 1, 1), 12.0, 0.25),
-    (22.589, 39.084, {'damping': 0.3}, (1, 1, 1), 11.2, 0.3),
-    (15.0, 26.0, {'supercell': (2, 1)}, (2, 1, 1), 12.0, 0.25),
+def box(lx, ly, lz=30.):
+    return F.Cell(['C'], [[1, 1, 1]], np.diag([lx, ly, lz]))
+
+
+@pytest.mark.parametrize('cell, periodic, kw, reps, cutoff, damping', [
+    ((22.589, 39.084), (1, 1, 0), {}, (1, 1, 1), 11.2, 0.268),          # monolayer: 144 atoms
+    ((30.0, 30.0), (1, 1, 0), {}, (1, 1, 1), 12.0, 0.25),
+    ((15.0, 26.0), (1, 1, 0), {}, (2, 1, 1), 12.0, 0.25),               # replication unavoidable
+    ((22.589, 39.084, 3.5), (1, 1, 1), {}, (1, 1, 6), 10.4, 0.288),     # AA stack: 6 layers, 10.4 A
+    ((22.589, 39.084), (1, 1, 0), {'cutoff': 12.}, (2, 1, 1), 12.0, 0.25),
+    ((22.589, 39.084), (1, 1, 0), {'damping': 0.3}, (1, 1, 1), 11.2, 0.3),
+    ((15.0, 26.0), (1, 1, 0), {'supercell': (2, 1)}, (2, 1, 1), 12.0, 0.25),
 ])
-def test_electrostatics_plan(lx, ly, kw, reps, cutoff, damping):
-    r, c, d, notes = F.electrostatics_plan(box(lx, ly), **kw)
+def test_electrostatics_plan(cell, periodic, kw, reps, cutoff, damping):
+    r, c, d, notes = F.electrostatics_plan(box(*cell), periodic=periodic, **kw)
     assert r == reps and np.isclose(c, cutoff) and np.isclose(d, damping)
+
+
+def test_maxwell_boltzmann_velocities():
+    el = ['C'] * 60 + ['H'] * 30 + ['N'] * 10
+    v = F.maxwell_boltzmann(el, 300., seed=7)
+    from dynemol_agent.framework_prepare import MASS
+    m = np.array([MASS[e] for e in el]) * F.AMU
+    assert np.allclose((m[:, None] * v).sum(axis=0), 0, atol=1e-30)
+    T = (m[:, None] * v ** 2).sum() / ((3 * len(el) - 3) * F.KB)
+    assert np.isclose(T, 300.)
+    assert np.allclose(v, F.maxwell_boltzmann(el, 300., seed=7))
+    assert not np.allclose(v, F.maxwell_boltzmann(el, 300., seed=8))
 
 
 def test_supercell_below_floor_is_refused():
@@ -280,11 +310,12 @@ def test_converted_cell_is_kept_only_on_failure(tmp_path, monkeypatch):
         exe.chmod(0o755)
     monkeypatch.setenv('PATH', f'{bindir}:/usr/bin:/bin')
     c = F.replicate(polyphenylene(), 6, 1)
+    c = F.Cell(c.el, c.xyz, np.diag([c.M[0, 0], 30., 30.]))      # a chain: periodic along x only
     xyz = tmp_path / 'chain.xyz'
     xyz.write_text(f'{c.n}\nchain\n' + ''.join(f'T_{k} {v[0]} {v[1]} {v[2]}\n' for k, v in zip('abc', c.M))
                    + ''.join(f'{e} {p[0]} {p[1]} {p[2]}\n' for e, p in zip(c.el, c.xyz)))
     out = tmp_path / 'run'
     with pytest.raises(AgentError) as info:
-        prepare_framework(xyz, out, spacer=None, supercell=(1, 2), cutoff=10.)
+        prepare_framework(xyz, out, supercell=(1,), cutoff=10.)
     assert (out / 'framework_cell.pdb').is_file()
     assert 'framework_cell.pdb' in str(info.value)
