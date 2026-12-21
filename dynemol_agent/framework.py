@@ -341,9 +341,31 @@ def to_layer_orthorhombic(cell, *, spacer=None, angle_tol=0.1, strain_tol=0.05):
                              f'(layer thickness {span_z:.2f} A).', stage='input')
         z = z + spacer / 2 - (z.max() + z.min()) / 2
         Lz = float(spacer)
-        notes.append(f'c set to {Lz:.2f} A, layer centred at z = {Lz/2:.2f} A')
+        notes.append(f'c set to {Lz:.2f} A')
     out = np.column_stack([f[:, 0] * Lx, f[:, 1] * Ly, z])
     return Cell(el, out, np.diag([Lx, Ly, Lz])), notes
+
+
+def centre_on_node(cell, periodic=(1, 1, 0)):
+    """Dynemol's convention: origin at the box centre. The centroid of a node
+    (the largest unit with rings) goes to the origin, periodic coordinates are
+    folded into [-L/2, L/2), and the layer is centred at z = 0 when z is not
+    periodic. Atom order is kept. Returns (Cell, note)."""
+    nb = bond_graph(cell)
+    unit, shift, _, ring_units = units(cell, nb)
+    size = Counter(unit)
+    seed = max(ring_units or size, key=lambda u: (size[u], -u))
+    idx = [i for i in range(cell.n) if unit[i] == seed]
+    centre = np.mean([cell.xyz[i] + np.array(shift[i]) @ cell.M for i in idx], axis=0)
+    xyz = cell.xyz - centre
+    L = np.diag(cell.M)
+    for k in range(3):
+        if periodic[k]:
+            xyz[:, k] -= L[k] * np.floor(xyz[:, k] / L[k] + 0.5)
+        else:
+            xyz[:, k] -= (xyz[:, k].max() + xyz[:, k].min()) / 2
+    return Cell(cell.el, xyz, cell.M), ('origin at the centre of a node; in-plane coordinates in '
+                                        '[-L/2, L/2), layer at z = 0')
 
 
 def replicate(cell, nx, ny, nz=1):

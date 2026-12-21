@@ -96,7 +96,8 @@ def prepare_framework(structure, output, *, spacer=DEFAULT_SPACER_A, supercell=N
     reps, cutoff, damping, notes_e = F.electrostatics_plan(
         ortho, cutoff=cutoff, damping=damping, supercell=supercell, periodic=periodic)
     check_electrostatics(cutoff, damping)
-    big = F.replicate(ortho, *reps)
+    big, note_c = F.centre_on_node(F.replicate(ortho, *reps), periodic)
+    notes.append(note_c)
     side = np.diag(big.M)
     short = [k for k in range(3) if periodic[k] and side[k] <= 2 * cutoff]
     if short:
@@ -105,6 +106,20 @@ def prepare_framework(structure, output, *, spacer=DEFAULT_SPACER_A, supercell=N
                          fix='use a larger --supercell or a shorter --cutoff.')
     if big.n > 99999:
         raise AgentError(f'{big.n} atoms overflow the PDB serial field.', stage='box')
+    try:
+        return _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure,
+                        residue, temperature, periodic)
+    except AgentError as exc:
+        # keep the converted cell for inspection when preparation fails
+        root.mkdir(parents=True, exist_ok=True)
+        F.write_pdb(root / 'framework_cell.pdb', big, residue)
+        exc.details = exc.details + (f'converted cell (before typing): {root / "framework_cell.pdb"}',)
+        raise
+
+
+def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure, residue,
+             temperature, periodic):
+    side = np.diag(big.M)
     nb = F.bond_graph(big)
     F.check_valence(big, nb)
     classes = F.symmetry_classes(big.el, nb)
@@ -115,7 +130,6 @@ def prepare_framework(structure, output, *, spacer=DEFAULT_SPACER_A, supercell=N
     root.mkdir(parents=True)
     amber = root / 'amber'
     amber.mkdir()
-    F.write_pdb(root / 'framework_cell.pdb', big, residue)
     frag = F.cut_fragment(big, nb, classes)
     if F.electron_count(frag['el']) % 2:
         raise AgentError('The capped fragment has an odd number of electrons.', stage='fragment',

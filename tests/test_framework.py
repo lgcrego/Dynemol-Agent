@@ -252,3 +252,39 @@ def test_electrostatics_plan(lx, ly, kw, reps, cutoff, damping):
 def test_supercell_below_floor_is_refused():
     with pytest.raises(AgentError, match='floor'):
         F.electrostatics_plan(box(15.0, 26.0), supercell=(1, 1))
+
+
+def test_centre_on_node_follows_dynemol_convention():
+    c = F.replicate(polyphenylene(), 3, 2)
+    nb0 = F.bond_graph(c)
+    o, note = F.centre_on_node(c, periodic=(1, 1, 0))
+    L = np.diag(o.M)
+    assert np.all(o.xyz[:, :2] >= -L[:2] / 2 - 1e-9) and np.all(o.xyz[:, :2] < L[:2] / 2)
+    assert np.isclose(o.xyz[:, 2].max() + o.xyz[:, 2].min(), 0)
+    nb = F.bond_graph(o)
+    assert len(F.periodic_bonds(nb)) == len(F.periodic_bonds(nb0))
+    assert F.symmetry_classes(o.el, nb) == F.symmetry_classes(c.el, nb0)
+    unit, shift, _, rings = F.units(o, nb)
+    ring = [i for i in range(o.n) if unit[i] == unit[0]]
+    centre = np.mean([o.xyz[i] + np.array(shift[i]) @ o.M for i in ring], axis=0)
+    assert np.allclose(centre[:2], 0, atol=1e-9)      # the seed node (unit of atom 0 here)
+
+
+def test_converted_cell_is_kept_only_on_failure(tmp_path, monkeypatch):
+    from dynemol_agent.framework_prepare import prepare_framework
+    bindir = tmp_path / 'bin'
+    bindir.mkdir()
+    for prog in ('antechamber', 'parmchk2', 'tleap'):
+        exe = bindir / prog
+        exe.write_text('#!/bin/sh\nexit 1\n')
+        exe.chmod(0o755)
+    monkeypatch.setenv('PATH', f'{bindir}:/usr/bin:/bin')
+    c = F.replicate(polyphenylene(), 6, 1)
+    xyz = tmp_path / 'chain.xyz'
+    xyz.write_text(f'{c.n}\nchain\n' + ''.join(f'T_{k} {v[0]} {v[1]} {v[2]}\n' for k, v in zip('abc', c.M))
+                   + ''.join(f'{e} {p[0]} {p[1]} {p[2]}\n' for e, p in zip(c.el, c.xyz)))
+    out = tmp_path / 'run'
+    with pytest.raises(AgentError) as info:
+        prepare_framework(xyz, out, spacer=None, supercell=(1, 2), cutoff=10.)
+    assert (out / 'framework_cell.pdb').is_file()
+    assert 'framework_cell.pdb' in str(info.value)
