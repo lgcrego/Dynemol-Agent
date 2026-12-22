@@ -14,7 +14,7 @@ atomic Berendsen thermostat, dt 0.2 fs and tau_T 0.1 ps (the production settings
 
 Screening (five equal blocks over the window), from ancillary.trunk/nuclear_dyn.dat:
   temperature       |mean - T| <= 5 K, 2 SE <= 5 K, drift <= 5 K
-  potential energy  2 SE <= 3 meV/atom, drift <= 3 meV/atom
+  potential energy  2 SE <= 1 meV/atom, drift <= 1 meV/atom
 A drift over its limit passes if within 2 sigma of its noise and below 3 x the limit.
 Every segment is also validated: Dynemol run checks, total = kinetic + potential,
 reported against reconstructed temperature, and bond integrity (every prepared bond
@@ -68,7 +68,7 @@ class NVTRegime:
 class SolidCriteria:
     temperature_error_K: float = 5.
     temperature_drift_K: float = 5.
-    potential_eV_per_atom: float = .003
+    potential_eV_per_atom: float = .001
     bond_stretch: float = 1.5
     atomic_consistency_K: float = .1
     energy_tolerance_eV: float = 5.1e-5

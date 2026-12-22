@@ -385,7 +385,7 @@ Screening reads `ancillary.trunk/nuclear_dyn.dat` (Dynemol writes `thermodynamic
 | Quantity | Requirement |
 |---|---|
 | Temperature | \|mean − T\| ≤ 5 K, 2 SE ≤ 5 K, drift ≤ 5 K |
-| Potential energy | 2 SE ≤ 3 meV/atom, drift ≤ 3 meV/atom |
+| Potential energy | 2 SE ≤ 1 meV/atom, drift ≤ 1 meV/atom |
 
 A drift over its limit passes if it lies within 2σ of its noise and below 3 × the limit, as for liquids. Pressure, density and internal temperature are not screened: the cell is fixed and the thermostat is atomic.
 
