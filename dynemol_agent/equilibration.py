@@ -306,11 +306,13 @@ class RollingAssessment:
             result['status'] = 'insufficient_duration'
             return result
         z = self.values
+        conserved = meta.get('conserved_dof', 0)
         cols = dict(temperature_K=z[:,0], temperature_com_K=z[:,0],
                     temperature_internal_K=z[:,1], density_g_cm3=z[:,2],
                     pressure_atm=z[:,3], potential_eV=z[:,4]*meta['active_molecules'],
-                    temperature_atomic_K=(z[:,0]*meta['temperature_dof'] +
-                        z[:,1]*(meta['atomic_dof']-meta['temperature_dof']))/meta['atomic_dof'])
+                    temperature_atomic_K=(z[:,0]*(meta['temperature_dof']-conserved) +
+                        z[:,1]*(meta['atomic_dof']-meta['temperature_dof'])) /
+                        (meta['atomic_dof']-conserved))
         result['statistics'] = {k: block_statistics(self.time, v, self.criteria)
                                 for k,v in cols.items()}
         result['checks'].update(_physical_checks(result['statistics'], self.criteria,

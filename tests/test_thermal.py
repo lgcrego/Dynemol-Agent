@@ -13,7 +13,7 @@ from dynemol_agent.thermal import (
 )
 
 
-def test_system(workdir, dt_fs, expected_type):
+def check_system(workdir, dt_fs, expected_type):
 
     workdir = Path(workdir)
 
@@ -85,13 +85,13 @@ def test_system(workdir, dt_fs, expected_type):
 
 def main():
 
-    test_system(
+    check_system(
         "simulations/test24/stage_01",
         dt_fs=0.01,
         expected_type="molecular"
     )
 
-    test_system(
+    check_system(
         "simulations/test25/stage_01",
         dt_fs=0.1,
         expected_type="atomic"

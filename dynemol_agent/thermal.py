@@ -25,10 +25,19 @@ class ThermalMetadata:
     # where the groups are the molecules.
     thermal_groups: int | None = None
     dwff_atom_groups: int = 0
+    # Degrees of freedom held by conserved momenta (total linear momentum, and angular
+    # momentum where periodicity allows it); Dynemol excludes them from the temperature.
+    # 0 for runs from Dynemol versions that do not report it.
+    conserved_dof: int = 0
 
     @property
     def groups(self):
         return thermal_groups(self)
+
+    @property
+    def thermostat_dof(self):
+        """Degrees of freedom of the reported temperature."""
+        return self.temperature_dof - self.conserved_dof
 
     @property
     def internal_dof(self):
@@ -92,7 +101,8 @@ def read_thermal_metadata(workdir):
         active_atoms=int(data["active_atoms"]),
         active_molecules=int(data["active_molecules"]),
         thermal_groups=int(data["thermal_groups"]) if "thermal_groups" in data else None,
-        dwff_atom_groups=int(data.get("dwff_atom_groups", 0))
+        dwff_atom_groups=int(data.get("dwff_atom_groups", 0)),
+        conserved_dof=int(data.get("conserved_dof", 0))
     )
 
     if metadata.thermostat_type not in ("atomic", "molecular"):
@@ -109,6 +119,9 @@ def read_thermal_metadata(workdir):
 
     if not 0 < metadata.temperature_dof <= metadata.atomic_dof:
         raise ValueError("Invalid temperature degrees of freedom")
+
+    if not 0 <= metadata.conserved_dof < metadata.temperature_dof:
+        raise ValueError("Invalid conserved degrees of freedom")
 
     if metadata.thermostat_type == "atomic":
 
@@ -175,8 +188,11 @@ def calculate_kinetic_temperatures(
     if np.any(T < 0) or np.any(E < 0):
         raise ValueError("Negative temperature or kinetic energy")
 
-    f_atomic = metadata.atomic_dof
-    f_temperature = metadata.temperature_dof
+    # The conserved momenta belong to the motion of the whole system's centre of
+    # mass: they leave both the thermostatted and the total atomic counts.
+    f_conserved = metadata.conserved_dof
+    f_atomic = metadata.atomic_dof - f_conserved
+    f_temperature = metadata.temperature_dof - f_conserved
 
     T_atomic = 2.0 * E / (f_atomic * KB_EV)
 

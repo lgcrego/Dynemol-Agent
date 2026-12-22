@@ -20,8 +20,11 @@ from . import report
 from .errors import AgentError
 from .liquid_workflow import NA, card_real, check_electrostatics, checksum
 
-MASS = {'H': 1.008, 'B': 10.81, 'C': 12.011, 'N': 14.007, 'O': 15.999, 'F': 18.998,
-        'Si': 28.085, 'P': 30.974, 'S': 32.06, 'Cl': 35.45, 'Br': 79.904}
+# Dynemol's atomic masses (module atomicmass), so that the momentum of the
+# Maxwell-Boltzmann velocities is zero with the masses Dynemol uses.
+MASS = {'H': 1.00795, 'B': 10.81172, 'C': 12.01078, 'N': 14.00672, 'O': 15.99943,
+        'F': 18.9984, 'Si': 28.08553, 'P': 30.97376, 'S': 32.06552, 'Cl': 35.45322,
+        'Br': 79.9041}
 
 
 def write_framework_card(path, residue, atoms, temperature, cutoff, damping, pbc,
