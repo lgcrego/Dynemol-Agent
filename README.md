@@ -87,7 +87,7 @@ their statistical uncertainty; it is not a proof of equilibrium for every proper
 depend on the force field and on the electrostatics settings (`--cutoff`, `--damping-wolf`),
 which are not chosen automatically. Mode 1 covers one neutral closed-shell molecule per run;
 everything else goes through Mode 2. Periodic covalent frameworks (layers, stacks, 3D nets, as defined by the cell) are
-prepared for NVT with `prepare-framework` (guide, section 5.8); their thermalization is not yet automated.
+prepared with `prepare-framework` and relaxed and thermalized in NVT by `run-all` (guide, section 5.8).
 
 ## Licence
 

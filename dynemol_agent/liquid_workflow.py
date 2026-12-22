@@ -534,6 +534,12 @@ def _now():
     return datetime.now(timezone.utc).isoformat()
 
 
+def is_framework(root):
+    """True for a directory prepared by prepare-framework."""
+    path = Path(root)/'preparation.json'
+    return path.is_file() and json.loads(path.read_text()).get('kind') == 'framework'
+
+
 def _phase_state(root, phase):
     """'done', 'pending' or raise for an existing but unfinished phase directory."""
     if phase == 'prepare':
@@ -588,6 +594,14 @@ def run_all(root, *, launcher=None, prepare_kwargs=None, internal_settings=None,
     if stop_after != 'prepare':
         from .dynemol import resolve_launcher
         launcher = resolve_launcher(launcher)        # fail before any work, not after preparation
+    if is_framework(root):
+        # prepare-framework run: NVT relax -> thermalize -> production input
+        from .framework_thermalize import run_pipeline, summary
+        if prepare_kwargs:
+            raise ValueError(f'{root} holds a prepare-framework preparation; give only --output')
+        if stop_after == 'prepare':
+            return summary(root)
+        return run_pipeline(root, launcher, stop_after=None if stop_after == 'relax-internal-T' else stop_after)
     log_path = root/'pipeline.json'
     log = json.loads(log_path.read_text()) if log_path.is_file() else []
 
@@ -936,6 +950,9 @@ def _dispatch(parser, a):
     elif a.phase == 'production-input':
         from .production_input import write_production_input
         write_production_input(a.output.resolve(strict=True))
+    elif a.phase in ('relax-internal-T', 'production-check') and is_framework(a.output):
+        parser.error(f'{a.phase} does not apply to a prepare-framework run (atomic thermostat, NVT); '
+                     'use run-all or thermalize')
     elif a.phase == 'production-check':
         from .thermalization import run_production_check
         from .production_input import write_production_input
@@ -944,6 +961,19 @@ def _dispatch(parser, a):
                                       updates=dict(cutoff_radius=a.cutoff, damping_Wolf=a.damping_wolf),
                                       extend_ps=a.extend)
         if result['production_check']['status'] == 'passes_screening':
+            _hand_off(root, write_production_input)
+    elif a.phase in ('relax', 'thermalize') and is_framework(a.output):
+        from . import framework_thermalize as ft
+        from .dynemol import resolve_launcher
+        from .production_input import write_production_input
+        root = a.output.resolve(strict=True)
+        if a.phase == 'relax':
+            ft.relax(root, resolve_launcher(a.launcher))
+        elif a.dry_run:
+            parser.error('--dry-run is not available for frameworks')
+        else:
+            ft.thermalize(root, resolve_launcher(a.launcher),
+                          ft.SolidSettings(run_check=not a.no_production_check))
             _hand_off(root, write_production_input)
     elif a.phase == 'relax':
         relax(a.output.resolve(strict=True), a.launcher, warm_start=not a.no_warm_start)

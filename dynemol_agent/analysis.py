@@ -135,8 +135,8 @@ def summarize_stage(workdir, dt_fs, *, tail_fraction=0.5, blocks=5,
     ):
         path = root / filename
         if not path.is_file():
-            if name == 'thermodynamics' and system_kind == 'isolated':
-                continue
+            if name == 'thermodynamics' and (system_kind == 'isolated' or _nvt(workdir)):
+                continue                  # Dynemol writes thermodynamics.dat only with a barostat
             result['warnings'].append(f'Missing {filename}')
             continue
         data = read_series(path, columns, dt_fs)
@@ -159,6 +159,15 @@ def summarize_stage(workdir, dt_fs, *, tail_fraction=0.5, blocks=5,
             _summarize_thermal(workdir, data, result, entry, blocks,
                                tail_fraction, regular, count)
     return result
+
+
+def _nvt(workdir):
+    """True when the card sets no barostat (no pressure_relaxation_time line)."""
+    card = Path(workdir) / 'card.inpt'
+    if not card.is_file():
+        return False
+    return not any(re.match(r'\s*pressure_relaxation_time\s*=', line.split('!', 1)[0], re.I)
+                   for line in card.read_text().splitlines())
 
 
 def stage_thermal_series(workdir, data):

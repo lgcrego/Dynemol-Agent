@@ -123,7 +123,7 @@ The suite has 159 tests. Tests that need RDKit or ParmEd are skipped where these
 
 | Path | Purpose |
 |---|---|
-| `dynemol_agent/` | Python package (27 modules) implementing preparation, execution, analysis and control |
+| `dynemol_agent/` | Python package (28 modules) implementing preparation, execution, analysis and control |
 | `tests/` | Regression tests and explicit scientific validation scripts |
 | `tests/fixtures/` | Reference topologies and coordinates, including CLB impropers |
 | `overrides/` | Validated supplementary GAFF2 parameters (`DMS.frcmod` for DMSO), suggested by name when needed |
@@ -368,7 +368,33 @@ Steps:
 4. **Topology.** `amber/periodic.mol2` holds every bond, including those across the boundary; tleap with `set COF box` gives the prmtop (its long-bond warnings for the crossing bonds are expected). `export_dynemol` writes `input.prm` (with `FF-sets 2 2.0 1.2`, the GAFF2 1–4 rules) and `COF.psf`; `input.pdb` uses the GAFF2 types as atom names.
 5. **Card and velocities.** NVT (no `pressure_relaxation_time`), Berendsen τ_T 0.1 ps, dt 0.2 fs, 2 ps. One molecule of many atoms, so Dynemol uses the atomic thermostat. `velocity_MM.inpt` holds Maxwell–Boltzmann velocities (m/s) at the target temperature, with no net momentum and scaled to exactly T over 3N − 3 degrees of freedom, and the card sets `read_velocities = true`. Without them Dynemol starts from rest, and the copies of the primitive cell in a supercell then move in lockstep, so the supercell adds no independent atoms. The seed is printed and recorded; `--seed` reproduces a set.
 
-Relaxation and thermalization of frameworks (temperature and potential-energy screening from `nuclear_dyn.dat`) are not yet part of `run-all`.
+#### Relaxation and thermalization of frameworks
+
+`run-all --output COF1` on a directory prepared by `prepare-framework` (`kind: framework` in `preparation.json`) follows the NVT route; `relax` and `thermalize` with that `--output` do the same phases one at a time. `relax-internal-T` and `production-check` do not apply. All segments use the atomic Berendsen thermostat, dt 0.2 fs and τ_T 0.1 ps, which are also the production settings.
+
+| Phase | What runs |
+|---|---|
+| relax | 2 ps NVT from `input.pdb` and the Maxwell–Boltzmann velocities (`relaxation/stage_01_relax`); absorbs the first relaxation from the reference geometry, not screened |
+| pilot | 20 ps (`thermalization/stage_00_pilot`) |
+| extensions | 10 ps each, until the trailing 20 ps window passes; budget 120 ps including the pilot |
+| production check | 10 ps, screened on its own 10 ps window; if it fails, one more 10 ps check continues from it (`production_check_02`) |
+| production input | written from the passed check: NVT card, final coordinates, `velocity_MM.inpt`, force field |
+
+Screening reads `ancillary.trunk/nuclear_dyn.dat` (Dynemol writes `thermodynamics.dat` only with a barostat), in five equal blocks over the window:
+
+| Quantity | Requirement |
+|---|---|
+| Temperature | \|mean − T\| ≤ 5 K, 2 SE ≤ 5 K, drift ≤ 5 K |
+| Potential energy | 2 SE ≤ 3 meV/atom, drift ≤ 3 meV/atom |
+
+A drift over its limit passes if it lies within 2σ of its noise and below 3 × the limit, as for liquids. Pressure, density and internal temperature are not screened: the cell is fixed and the thermostat is atomic.
+
+Every segment is validated before it is screened:
+- Dynemol's run checks (as for liquids);
+- total energy equal to kinetic + potential in `nuclear_dyn.dat`;
+- the reported temperature equal to the one reconstructed from the kinetic energy with `atomic_dof − conserved_dof` (within 0.1 K), which also catches a Dynemol build and an agent that count degrees of freedom differently;
+- bond integrity: every bond of the prepared structure shorter than 1.5 × its prepared length in the final frame. A broken bond stops the run with an error, since continuing would thermalize a different molecule.
+
 
 ## 6. Preliminary relaxation
 
@@ -649,13 +675,13 @@ for warning in result.warnings:
 
 For a custom continuation from a validated source, `dynemol_agent.continuation.prepare_continuation(previous, workdir, forcefield_files, duration_ps=..., steps=..., system_kind='periodic')` assembles a new directory from the endpoint. Then inspect and run separately. `dynemol_agent.workflow.Stage` and `run_workflow` support a prescribed multi-stage protocol. Review the source signatures and tests for advanced use; these research interfaces are not a stable public API contract.
 
-### 11.2 Module inventory (27 modules)
+### 11.2 Module inventory (28 modules)
 
 | Subsystem | Modules (under `dynemol_agent/`, suffix `.py` omitted) |
 |---|---|
 | Structure and parameterization | `smiles_to_pdb`, `psf_geometry`, `pdb_utils`, `packmol`, `ambertools`, `dynemol_ff`, `prepare_dynemol`, `framework`, `framework_prepare` |
 | Engine integration | `dynemol`, `card_validation`, `continuation`, `run_validation` |
-| Workflow orchestration | `liquid_workflow`, `workflow`, `relax_internal_T`, `thermalization`, `production_input`, `workflow_history` |
+| Workflow orchestration | `liquid_workflow`, `workflow`, `relax_internal_T`, `thermalization`, `framework_thermalize`, `production_input`, `workflow_history` |
 | Physical analysis and screening | `analysis`, `thermal`, `equilibration` |
 | Diagnostics and reporting | `report`, `check_plot`, `visualization`, `errors`, `check_env` |
 

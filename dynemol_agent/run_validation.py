@@ -8,7 +8,7 @@ import math
 import re
 
 from .continuation import read_final_frame, _read_card, _identity, _real
-from .analysis import read_series, NUCLEAR, THERMO
+from .analysis import read_series, NUCLEAR, THERMO, _nvt
 from .dynemol import (COORDS_OUTPUT, AGENT_METADATA, inspect_coordinate_restart,
                       requires_coordinate_restart, agent_input_mode)
 
@@ -116,6 +116,8 @@ def check_run(workdir, *, managed=True):
     for name, columns in [('nuclear_dyn', NUCLEAR), ('thermodynamics', THERMO)]:
         path = root/'ancillary.trunk'/f'{name}.dat'
         if not path.is_file():
+            if name == 'thermodynamics' and _nvt(root):
+                continue                  # NVT: Dynemol writes thermodynamics.dat only with a barostat
             warn(f'Missing {path.name}; corresponding series not checked')
             continue
         try:

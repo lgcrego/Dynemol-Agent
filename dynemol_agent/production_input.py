@@ -1,11 +1,12 @@
 """Hand-off of a thermalized system: the input set for a production run.
 
 Written only when thermalization passed screening AND the production-coupling check
-passed. The source is the final instant of `production_check`, which already ran at
-production settings (NPT, Berendsen, dt 0.2 fs, tau_T = tau_P = 0.1 ps).
+passed. The source is the final instant of the passed production check, which already
+ran at production settings (liquids: NPT, Berendsen, dt 0.2 fs, tau_T = tau_P = 0.1 ps;
+frameworks: NVT, dt 0.2 fs, tau_T 0.1 ps).
 
 RUN/production_input/ holds exactly what Dynemol needs, plus a provenance record:
-    card.inpt          the production_check card (NPT, read_velocities = true);
+    card.inpt          the production_check card (NPT or NVT, read_velocities = true);
                        length and output steps as in the check - adjust before running
     input.pdb          prepared atom records with the final coordinates and final box
     velocity_MM.inpt   velocities at the same instant (velocity_MM.out of the check)
@@ -123,13 +124,14 @@ def write_production_input(run_root, output=None):
             raise AgentError('The production input failed validation.', stage=STAGE,
                              details=result.errors, where=source)
         stats = decision['production_check']['assessment'].get('statistics', {})
+        npt = 'pressure_relaxation_time' in card      # frameworks run NVT: no barostat line
         files = ['card.inpt', 'input.pdb', 'velocity_MM.inpt'] + forcefield
         record = dict(
             created_at=datetime.now(timezone.utc).isoformat(),
             source_directory=str(source), source_time_ps=frame.time_ps, source_model=frame.model,
             box_record=frame.cell.strip(),
             card=dict(dt_fs=1000*t_f/steps, duration_ps=t_f, n_t=steps,
-                      ensemble='NPT', thermostat=card.get('thermostat'),
+                      ensemble='NPT' if npt else 'NVT', thermostat=card.get('thermostat'),
                       temperature=card.get('temperature'), pressure=card.get('pressure'),
                       thermal_relaxation_time_ps=card.get('thermal_relaxation_time'),
                       pressure_relaxation_time_ps=card.get('pressure_relaxation_time'),
@@ -149,7 +151,8 @@ def write_production_input(run_root, output=None):
     c = record['card']
     result_block(header=False, rows=[('production input', f'written: {short(output)}'),
                   ('', ', '.join(files)),
-                  ('', f'NPT, dt {c["dt_fs"]:g} fs, tau_T {c["thermal_relaxation_time_ps"]} ps, '
-                       f'tau_P {c["pressure_relaxation_time_ps"]} ps, {t_f:g} ps as in the check'),
+                  ('', f'{c["ensemble"]}, dt {c["dt_fs"]:g} fs, tau_T {c["thermal_relaxation_time_ps"]} ps'
+                       + (f', tau_P {c["pressure_relaxation_time_ps"]} ps' if npt else '')
+                       + f', {t_f:g} ps as in the check'),
                   ('', 'set t_f, n_t and the output steps in card.inpt, then run Dynemol there')])
     return output
