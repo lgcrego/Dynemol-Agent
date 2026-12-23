@@ -76,6 +76,75 @@ def _run(command, workdir, log):
                          details=[str(exc)], fix=f'read {workdir / log}.') from None
 
 
+def fragment_charges(big, nb, classes, amber, *, limit=F.CHARGE_RESIDUAL_LIMIT, max_shell=F.MAX_CAP_SHELL):
+    """Types and charges from fragments, converged on the neutralization residual.
+
+    The class charges are averaged over fragment atoms more than `shell` bonds
+    from every cap, starting at F.CAP_SHELL. While the residual (the sum of the
+    class charges over the cell, before neutralizing) exceeds `limit` e per
+    atom, the shell is raised by one bond: the same fragment is reused while it
+    still has atoms of every class that deep, and a larger fragment is cut and
+    charged with antechamber when it does not. Stops at the first level within
+    the limit, at max_shell, or when the fragment would exceed F.MAX_FRAGMENT
+    atoms; then the level with the smallest residual is used and a warning is
+    recorded. Each fragment runs in amber/fragment_NN; the chosen one is
+    copied to amber/fragment.mol2, fragment_bcc.mol2 and fragment.json.
+    Returns (chosen level, all levels).
+    """
+    levels, fragments, stop = [], [], None
+    for shell in range(F.CAP_SHELL, max_shell + 1):
+        try:
+            frag = F.cut_fragment(big, nb, classes, cap_shell=shell)
+        except AgentError as exc:
+            if not levels:
+                raise
+            stop = 'no larger fragment: ' + str(exc).splitlines()[0]
+            break
+        if not fragments or frag['origin'] != fragments[-1][0]['origin']:
+            if F.electron_count(frag['el']) % 2:
+                raise AgentError('The capped fragment has an odd number of electrons.', stage='fragment',
+                                 fix='this framework needs a hand-made fragment.')
+            work = amber / f'fragment_{len(fragments) + 1:02d}'
+            work.mkdir()
+            F.write_mol2(work / 'fragment.mol2', 'FRAGMENT', 'FRG', frag['el'], frag['xyz'], frag['el'],
+                         [0.0] * len(frag['el']), frag['bonds'])
+            fc = Counter(frag['el'])
+            print(f'    fragment {len(fragments) + 1}: {len(frag["el"])} atoms '
+                  f'({" ".join(f"{e}{fc[e]}" for e in sorted(fc))}), {frag["caps"]} H caps; '
+                  'antechamber (AM1-BCC) ...', flush=True)
+            _run(['antechamber', '-i', 'fragment.mol2', '-fi', 'mol2', '-o', 'fragment_bcc.mol2',
+                  '-fo', 'mol2', '-c', 'bcc', '-nc', '0', '-m', '1', '-at', 'gaff2', '-rn', 'FRG', '-pf', 'y'],
+                 work, 'antechamber.log')
+            fragments.append((frag, work))
+        frag, work = fragments[-1]
+        types, charges, notes, residual = F.transfer(big, nb, classes, frag, work / 'fragment_bcc.mol2',
+                                                     cap_shell=shell, return_residual=True)
+        per_atom = residual / big.n
+        level = dict(shell=shell, fragment=work.name, fragment_atoms=len(frag['el']), residual_e=residual,
+                     residual_e_per_atom=per_atom, converged=abs(per_atom) <= limit)
+        levels.append(dict(level, frag=frag, work=work, types=types, charges=charges, notes=notes))
+        print(f'    charges, shell > {shell}: residual {per_atom:+.5f} e/atom'
+              + ('  (within the limit)' if level['converged'] else ''), flush=True)
+        if level['converged']:
+            break
+    else:
+        stop = f'deepest shell ({max_shell}) reached'
+    chosen = levels[-1] if levels[-1]['converged'] else min(levels, key=lambda lv: abs(lv['residual_e_per_atom']))
+    if abs(chosen['residual_e_per_atom']) > limit:
+        chosen['notes'] = chosen['notes'] + [
+            f'WARNING: charges not converged ({stop}); using shell > {chosen["shell"]}, residual '
+            f'{chosen["residual_e_per_atom"]:+.5f} e/atom, above the {limit:g} limit']
+    for name in ('fragment.mol2', 'fragment_bcc.mol2'):
+        shutil.copy2(chosen['work'] / name, amber / name)
+    (amber / 'fragment.json').write_text(json.dumps(
+        {'origin': chosen['frag']['origin'], 'capdist': chosen['frag']['capdist'],
+         'cap_shell': chosen['shell'], 'directory': chosen['work'].name}) + '\n')
+    chosen['levels'] = [{k: lv[k] for k in ('shell', 'fragment', 'fragment_atoms', 'residual_e',
+                                            'residual_e_per_atom', 'converged')} for lv in levels]
+    chosen['limit'] = limit
+    return chosen, levels
+
+
 def write_velocities(path, velocities):
     Path(path).write_text(''.join(f'{v[0]:16.6f}{v[1]:16.6f}{v[2]:16.6f}\n' for v in velocities))
 
@@ -140,26 +209,15 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
     bonds = F.periodic_bonds(nb)
     crossing = sum(1 for i in range(big.n) for j, s in nb[i] if i < j and any(s))
 
-    # ---- fragment
+    # ---- fragment and charges
     root.mkdir(parents=True)
     amber = root / 'amber'
     amber.mkdir()
-    frag = F.cut_fragment(big, nb, classes)
-    if F.electron_count(frag['el']) % 2:
-        raise AgentError('The capped fragment has an odd number of electrons.', stage='fragment',
-                         fix='this framework needs a hand-made fragment.')
-    F.write_mol2(amber / 'fragment.mol2', 'FRAGMENT', 'FRG', frag['el'], frag['xyz'], frag['el'],
-                 [0.0] * len(frag['el']), frag['bonds'])
-    (amber / 'fragment.json').write_text(json.dumps(
-        {'origin': frag['origin'], 'capdist': frag['capdist'], 'cap_shell': F.CAP_SHELL}) + '\n')
+    chosen, levels = fragment_charges(big, nb, classes, amber)
+    frag, types, charges, notes_q = chosen['frag'], chosen['types'], chosen['charges'], chosen['notes']
     fc = Counter(frag['el'])
-    print(f'    fragment: {len(frag["el"])} atoms '
-          f'({" ".join(f"{e}{fc[e]}" for e in sorted(fc))}), {frag["caps"]} H caps', flush=True)
 
-    # ---- AmberTools
-    _run(['antechamber', '-i', 'fragment.mol2', '-fi', 'mol2', '-o', 'fragment_bcc.mol2',
-          '-fo', 'mol2', '-c', 'bcc', '-nc', '0', '-m', '1', '-at', 'gaff2', '-rn', 'FRG', '-pf', 'y'],
-         amber, 'antechamber.log')
+    # ---- AmberTools on the chosen fragment
     _run(['parmchk2', '-i', 'fragment_bcc.mol2', '-f', 'mol2', '-o', 'fragment.frcmod', '-s', '2'],
          amber, 'parmchk2.log')
     frcmod = (amber / 'fragment.frcmod').read_text()
@@ -167,8 +225,8 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
         raise AgentError('parmchk2 could not find reliable parameters for some terms (marked ATTN).',
                          stage='parameterization', where=amber / 'fragment.frcmod',
                          details=[l.strip() for l in frcmod.splitlines() if 'ATTN' in l.upper()][:5])
-    types, charges, notes_q = F.transfer(big, nb, classes, frag, amber / 'fragment_bcc.mol2')
-    mismatches = F.type_pair_check(classes, types, bonds, frag, amber / 'fragment_bcc.mol2')
+    mismatches = F.type_pair_check(classes, types, bonds, frag, amber / 'fragment_bcc.mol2',
+                                   cap_shell=chosen['shell'])
     if mismatches:
         raise AgentError('Bond types in the cell do not match the fragment: the per-class types would give '
                          'some bonds parameters of the wrong bond order (GAFF2 ce/cf, cc/cd, ne/nf, nc/nd).',
@@ -227,8 +285,9 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
         **density, mass_g_mol=mass, velocities=dict(file='velocity_MM.inpt', distribution='Maxwell-Boltzmann',
                                                      temperature_K=temperature, seed=seed),
         bonds=len(bonds), bonds_across_boundary=crossing, symmetry_classes=len(set(classes)),
-        fragment=dict(atoms=len(frag['el']), caps=frag['caps'], cap_shell=F.CAP_SHELL,
-                      elements=dict(fc)),
+        fragment=dict(atoms=len(frag['el']), caps=frag['caps'], cap_shell=chosen['shell'],
+                      elements=dict(fc), directory=chosen['work'].name),
+        charge_convergence=dict(limit_e_per_atom=chosen['limit'], levels=chosen['levels']),
         charge_transfer=notes_q, net_charge=float(np.sum(charges)),
         checks=dict(type_pairs='pass', bond_lengths=bond_rows, bond_length_warnings=bond_warnings,
                     bond_length_limit_A=F.BOND_LENGTH_WARNING_A, parmchk2_penalties=penalties,

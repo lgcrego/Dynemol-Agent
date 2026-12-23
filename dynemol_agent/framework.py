@@ -36,7 +36,9 @@ RCOV = {'H': 0.31, 'B': 0.84, 'C': 0.76, 'N': 0.71, 'O': 0.66, 'F': 0.57,
 Z = {'H': 1, 'B': 5, 'C': 6, 'N': 7, 'O': 8, 'F': 9, 'Si': 14, 'P': 15, 'S': 16,
      'Cl': 17, 'Br': 35}
 XH = {'B': 1.19, 'C': 1.09, 'N': 1.01, 'O': 0.97, 'Si': 1.48, 'S': 1.34, 'P': 1.42}
-CAP_SHELL = 3          # atoms within this many bonds of a cap give no charge
+CAP_SHELL = 3          # atoms within this many bonds of a cap give no charge (first level)
+MAX_CAP_SHELL = 8      # deepest averaging shell tried while converging the charges
+CHARGE_RESIDUAL_LIMIT = 1e-3   # e per atom: class charges count as converged below this
 SMALL_RING = 8         # largest ring treated as a ring (pores are larger)
 MAX_FRAGMENT = 400     # atoms; AM1-BCC on more than this is slow
 
@@ -821,7 +823,7 @@ def write_pdb(path, cell, resname='COF'):
 
 
 # ----------------------------------------------------------- charge transfer
-def transfer(cell, nb, classes, frag, fragment_mol2, *, cap_shell=CAP_SHELL):
+def transfer(cell, nb, classes, frag, fragment_mol2, *, cap_shell=CAP_SHELL, return_residual=False):
     """GAFF2 types and AM1-BCC charges from the typed fragment to the cell.
 
     Atoms are matched by order (antechamber keeps it); elements are checked.
@@ -861,7 +863,7 @@ def transfer(cell, nb, classes, frag, fragment_mol2, *, cap_shell=CAP_SHELL):
     q[np.argmax(np.abs(q))] -= round(float(q.sum()), 6)
     lines.insert(0, f'charge residual before neutralizing: {resid:+.4f} e over {len(q)} atoms '
                     f'({resid/len(q):+.5f} e per atom)')
-    return types, q, lines
+    return (types, q, lines, resid) if return_residual else (types, q, lines)
 
 
 def periodic_bonds(nb):
