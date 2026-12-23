@@ -168,6 +168,12 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
                          stage='parameterization', where=amber / 'fragment.frcmod',
                          details=[l.strip() for l in frcmod.splitlines() if 'ATTN' in l.upper()][:5])
     types, charges, notes_q = F.transfer(big, nb, classes, frag, amber / 'fragment_bcc.mol2')
+    mismatches = F.type_pair_check(classes, types, bonds, frag, amber / 'fragment_bcc.mol2')
+    if mismatches:
+        raise AgentError('Bond types in the cell do not match the fragment: the per-class types would give '
+                         'some bonds parameters of the wrong bond order (GAFF2 ce/cf, cc/cd, ne/nf, nc/nd).',
+                         stage='parameterization', where=amber / 'fragment_bcc.mol2', details=mismatches[:5],
+                         fix='this framework needs per-atom paired types; see the known issues.')
     F.write_mol2(amber / 'periodic.mol2', 'PERIODIC', residue, big.el, big.xyz, types, charges, bonds)
     (amber / 'tleap.in').write_text(F.leap_input('periodic.mol2', 'fragment.frcmod', side,
                                                  f'{residue}.prmtop', f'{residue}.inpcrd', residue))
@@ -179,6 +185,10 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
         raise AgentError('LEaP reported errors while building the periodic topology.', stage='topology',
                          where=amber / 'tleap.log',
                          details=[l.strip() for l in log.splitlines() if 'error' in l.lower()][:5])
+
+    bond_rows, bond_warnings = F.bond_length_check(prmtop, big, classes)
+    used = F.read_prmtop(prmtop)['terms']        # report only estimated terms the cell uses
+    penalties = [p for p in F.frcmod_penalties(frcmod) if F.term_used(p['term'], p['section'], used)]
 
     # ---- Dynemol force field and inputs
     from .dynemol_ff import export_dynemol
@@ -220,6 +230,9 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
         fragment=dict(atoms=len(frag['el']), caps=frag['caps'], cap_shell=F.CAP_SHELL,
                       elements=dict(fc)),
         charge_transfer=notes_q, net_charge=float(np.sum(charges)),
+        checks=dict(type_pairs='pass', bond_lengths=bond_rows, bond_length_warnings=bond_warnings,
+                    bond_length_limit_A=F.BOND_LENGTH_WARNING_A, parmchk2_penalties=penalties,
+                    penalty_threshold=F.PENALTY_REPORT),
         tleap_warning_count=int(match.group(2)), card_warnings=list(result.warnings),
         temperature_K=temperature, ensemble='NVT', cutoff_radius_A=cutoff,
         damping_wolf_per_A=damping, electrostatics_choice=notes_e, forcefield_files=['input.prm', psf.name],
@@ -237,6 +250,15 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
                       f'{len(set(classes))} symmetry classes'),
             ('charges', notes_q[0]),
             *[('', n) for n in notes_q[1:]],
+            ('bond types', 'every cell bond type pair occurs in the fragment interior'),
+            ('bond lengths', f'GAFF2 r0 vs reference: largest |r0 - r| '
+                             f'{max(abs(r["r0_minus_reference_A"]) for r in bond_rows):.3f} A '
+                             f'({len(bond_warnings)} above {F.BOND_LENGTH_WARNING_A:g} A)'),
+            *[('', 'WARNING: ' + w) for w in bond_warnings],
+            ('estimated terms', f'{len(penalties)} parmchk2 term(s) with penalty > {F.PENALTY_REPORT:g}'
+                                + (' (worst first; all in the record):' if penalties else '')),
+            *[('', f'{p["section"].lower():<9}{p["term"]:<16}penalty {p["penalty"]:>6.1f}, from {p["source"]}')
+              for p in penalties[:6]],
             ('electrostatics', notes_e[0]),
             *[('', n) for n in notes_e[1:]],
             ('ensemble', f'NVT {temperature:g} K; Maxwell-Boltzmann velocities, seed {seed}'),

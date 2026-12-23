@@ -23,6 +23,7 @@ from collections import Counter, defaultdict, deque
 from itertools import product
 from math import radians, cos, sin, sqrt, degrees, acos
 import re
+from pathlib import Path
 import numpy as np
 
 try:
@@ -871,3 +872,137 @@ def leap_input(mol2, frcmod, box, prmtop='cof.prmtop', inpcrd='cof.inpcrd', resn
     return (f'source leaprc.gaff2\nloadamberparams {frcmod}\n{resname} = loadmol2 {mol2}\n'
             f'set {resname} box {{ {box[0]:.4f} {box[1]:.4f} {box[2]:.4f} }}\n'
             f'saveamberparm {resname} {prmtop} {inpcrd}\nquit\n')
+
+
+# ------------------------------------------------------------- consistency checks
+def _pair(ci, ti, cj, tj):
+    """Bond key independent of the atom order: ((class, type), (class, type)) sorted."""
+    return tuple(sorted(((ci, ti), (cj, tj))))
+
+
+def type_pair_check(classes, types, bonds, frag, fragment_mol2, *, cap_shell=CAP_SHELL):
+    """Every cell bond's (class, GAFF2 type) pair must occur among the fragment's
+    interior bonds (both atoms beyond cap_shell). GAFF2's paired types (ce/cf,
+    cc/cd, ne/nf, nc/nd) encode bond order, so a pair the fragment never shows
+    would give a bond the wrong parameters. Returns the mismatches as text."""
+    typed = read_mol2_atoms(fragment_mol2)
+    origin, capd = frag['origin'], frag['capdist']
+    seen = {}
+    for a, b in frag['bonds']:
+        if origin[a] is None or origin[b] is None or min(capd[a], capd[b]) <= cap_shell:
+            continue
+        ca, cb = classes[origin[a]], classes[origin[b]]
+        seen.setdefault(tuple(sorted((ca, cb))), set()).add(_pair(ca, typed[a][1], cb, typed[b][1]))
+    missing = {}
+    for i, j in bonds:
+        ci, cj = classes[i], classes[j]
+        key, pair = tuple(sorted((ci, cj))), _pair(ci, types[i], cj, types[j])
+        if key not in seen:
+            missing.setdefault(('no interior bond for classes', key), 0)
+            missing[('no interior bond for classes', key)] += 1
+        elif pair not in seen[key]:
+            missing.setdefault(('type pair', pair), 0)
+            missing[('type pair', pair)] += 1
+    out = []
+    for (kind, what), n in sorted(missing.items(), key=str):
+        if kind == 'type pair':
+            (c1, t1), (c2, t2) = what
+            out.append(f'{n} bond(s) {t1}-{t2} (classes {c1}-{c2}) never occur in the fragment interior')
+        else:
+            out.append(f'{n} bond(s) between classes {what[0]}-{what[1]}: none in the fragment interior')
+    return out
+
+
+def read_prmtop(path):
+    """The few prmtop sections the checks need (no ParmEd)."""
+    text = Path(path).read_text()
+    heads = {m.group(1): m for m in re.finditer(r'%FLAG (\S+)\s*\n%FORMAT\((\d+)([aAiIeE])(\d+)', text)}
+
+    def flag(name):
+        m = heads[name]
+        body = text[m.end():].split('\n', 1)[1].split('%FLAG', 1)[0]
+        w, kind = int(m.group(4)), m.group(3).lower()
+        cells = [line[k:k + w] for line in body.splitlines() for k in range(0, len(line), w)
+                 if line[k:k + w].strip()]
+        return [c.strip() for c in cells] if kind == 'a' else \
+            [int(c) for c in cells] if kind == 'i' else [float(c) for c in cells]
+    bonds = []
+    for name in ('BONDS_INC_HYDROGEN', 'BONDS_WITHOUT_HYDROGEN'):
+        v = flag(name)
+        bonds += [(v[k] // 3, v[k + 1] // 3, v[k + 2] - 1) for k in range(0, len(v), 3)]
+    types = flag('AMBER_ATOM_TYPE')
+    terms = {('BOND', tuple(types[i] for i in (a, b))) for a, b, _ in bonds}
+    for name in ('ANGLES_INC_HYDROGEN', 'ANGLES_WITHOUT_HYDROGEN'):
+        v = flag(name)
+        terms |= {('ANGLE', tuple(types[abs(v[k + m]) // 3] for m in range(3))) for k in range(0, len(v), 4)}
+    for name in ('DIHEDRALS_INC_HYDROGEN', 'DIHEDRALS_WITHOUT_HYDROGEN'):
+        v = flag(name)
+        for k in range(0, len(v), 5):
+            quad = tuple(types[abs(v[k + m]) // 3] for m in range(4))
+            terms.add(('IMPROPER' if v[k + 3] < 0 else 'DIHE', quad))
+    return dict(types=types, bonds=bonds, terms=terms,
+                k=flag('BOND_FORCE_CONSTANT'), r0=flag('BOND_EQUIL_VALUE'))
+
+
+def term_used(term, section, terms):
+    """Whether a frcmod term (e.g. 'ca-ca-cf-ne') occurs in a prmtop term set."""
+    t = tuple(term.split('-'))
+    if section == 'IMPROPER':     # atom order of impropers differs between frcmod and prmtop
+        return any(s == 'IMPROPER' and sorted(q) == sorted(t) for s, q in terms)
+    kind = {'BOND': 'BOND', 'ANGLE': 'ANGLE', 'ANGL': 'ANGLE'}.get(section, 'DIHE')
+    return (kind, t) in terms or (kind, t[::-1]) in terms
+
+
+BOND_LENGTH_WARNING_A = 0.03
+
+
+def bond_length_check(prmtop, cell, classes, limit=BOND_LENGTH_WARNING_A):
+    """GAFF2 equilibrium lengths against the reference geometry, per (class, type)
+    pair. Returns (rows, warnings); rows hold n, mean reference length, r0, k."""
+    top = read_prmtop(prmtop)
+    if len(top['types']) != cell.n:
+        raise ValueError(f'{prmtop}: {len(top["types"])} atoms, the cell has {cell.n}')
+    box = np.diag(cell.M)
+    groups = {}
+    for i, j, t in top['bonds']:
+        d = cell.xyz[j] - cell.xyz[i]
+        d -= box * np.round(d / box)
+        key = _pair(classes[i], top['types'][i], classes[j], top['types'][j])
+        groups.setdefault(key, []).append((float(np.linalg.norm(d)), top['r0'][t], top['k'][t]))
+    rows, warnings = [], []
+    for key, v in sorted(groups.items(), key=str):
+        v = np.array(v)
+        (c1, t1), (c2, t2) = key
+        row = dict(bond=f'{t1}-{t2}', classes=[c1, c2], n=len(v), reference_A=float(v[:, 0].mean()),
+                   r0_A=float(v[:, 1].mean()), k=float(v[:, 2].mean()))
+        row['r0_minus_reference_A'] = row['r0_A'] - row['reference_A']
+        rows.append(row)
+        if abs(row['r0_minus_reference_A']) > limit:
+            warnings.append(f'{row["bond"]} (classes {c1}-{c2}, {row["n"]} bonds): GAFF2 r0 {row["r0_A"]:.3f} A, '
+                            f'reference {row["reference_A"]:.3f} A ({row["r0_minus_reference_A"]:+.3f})')
+    return rows, warnings
+
+
+PENALTY_REPORT = 100.
+
+
+def frcmod_penalties(text, threshold=PENALTY_REPORT):
+    """Terms parmchk2 estimated with a penalty score above threshold, worst first."""
+    section, out = None, []
+    for line in text.splitlines():
+        head = line.strip().upper()
+        if head in ('MASS', 'BOND', 'ANGLE', 'ANGL', 'DIHE', 'IMPROPER', 'NONBON'):
+            section = head
+            continue
+        m = re.search(r'penalty score\s*=\s*([\d.]+)', line, re.I)
+        if m and float(m.group(1)) > threshold:
+            term = re.split(r'\s{2,}|\s+\d', line.strip(), maxsplit=1)[0].replace(' ', '')
+            src = re.search(r'(same as|using)\s+(.*?)\s*,?\s*penalty', line, re.I)
+            out.append(dict(section=section, term=term, penalty=float(m.group(1)),
+                            source=src.group(2).strip() if src else ''))
+    best = {}
+    for row in out:              # a torsion with several Fourier terms is listed once
+        key = (row['section'], row['term'])
+        if key not in best or row['penalty'] > best[key]['penalty']:
+            best[key] = row
+    return sorted(best.values(), key=lambda r: -r['penalty'])

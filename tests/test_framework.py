@@ -335,3 +335,85 @@ def test_framework_inputs_pass_card_validation(tmp_path):
     assert any('One molecule' in w for w in validate_card(*files, system_kind='periodic').warnings)
     card = (tmp_path / 'card.inpt').read_text()
     assert 'pressure_relaxation_time' not in card and 'read_velocities = true' in card
+
+
+# ------------------------------------------------------------- consistency checks
+def chain_fragment(tmp_path, frag_types):
+    c = F.replicate(polyphenylene(), 3, 1)
+    nb = F.bond_graph(c)
+    cls = F.symmetry_classes(c.el, nb)
+    frag = F.cut_fragment(c, nb, cls)
+    path = tmp_path / 'typed.mol2'
+    F.write_mol2(path, 'T', 'FRG', frag['el'], frag['xyz'], frag_types(frag), [0.] * len(frag['el']),
+                 frag['bonds'])
+    return c, nb, cls, frag, path
+
+
+def test_type_pairs_pass_when_the_cell_matches_the_fragment(tmp_path):
+    c, nb, cls, frag, path = chain_fragment(tmp_path, lambda f: ['ha' if e == 'H' else 'ca' for e in f['el']])
+    types = ['ha' if e == 'H' else 'ca' for e in c.el]
+    assert F.type_pair_check(cls, types, F.periodic_bonds(nb), frag, path) == []
+
+
+def test_type_pairs_catch_a_pair_the_fragment_never_shows(tmp_path):
+    c, nb, cls, frag, path = chain_fragment(tmp_path, lambda f: ['ha' if e == 'H' else 'ca' for e in f['el']])
+    types = ['ha' if e == 'H' else 'ca' for e in c.el]
+    types[[i for i, e in enumerate(c.el) if e == 'C'][0]] = 'cc'      # one carbon typed differently
+    problems = F.type_pair_check(cls, types, F.periodic_bonds(nb), frag, path)
+    assert problems and all('never occur' in p for p in problems)
+
+
+def write_prmtop(path, types, bonds, k, r0, angles=(), dihedrals=()):
+    def section(name, fmt, values, per, width):
+        lines = [''.join(f'{v:>{width}}' if fmt != 'a' else f'{v:<{width}}' for v in values[i:i + per])
+                 for i in range(0, max(len(values), 1), per)] or ['']
+        code = {'a': f'{per}a{width}', 'i': f'{per}I{width}', 'e': f'{per}E{width}.8'}[fmt]
+        return f'%FLAG {name:<74}\n%FORMAT({code})\n' + '\n'.join(lines) + '\n'
+    flat = lambda rows: [x for r in rows for x in r]
+    hb = [(3*i, 3*j, t+1) for i, j, t in bonds if 'h' in (types[i][0], types[j][0])]
+    nh = [(3*i, 3*j, t+1) for i, j, t in bonds if 'h' not in (types[i][0], types[j][0])]
+    ang = [(3*i, 3*j, 3*m, 1) for i, j, m in angles]
+    dih = [(3*i, 3*j, 3*m, 3*n, 1) for i, j, m, n in dihedrals]
+    path.write_text('%VERSION test\n' + section('AMBER_ATOM_TYPE', 'a', types, 20, 4)
+                    + section('BOND_FORCE_CONSTANT', 'e', [f'{x:.8E}' for x in k], 5, 16)
+                    + section('BOND_EQUIL_VALUE', 'e', [f'{x:.8E}' for x in r0], 5, 16)
+                    + section('BONDS_INC_HYDROGEN', 'i', flat(hb), 10, 8)
+                    + section('BONDS_WITHOUT_HYDROGEN', 'i', flat(nh), 10, 8)
+                    + section('ANGLES_INC_HYDROGEN', 'i', [], 10, 8)
+                    + section('ANGLES_WITHOUT_HYDROGEN', 'i', flat(ang), 10, 8)
+                    + section('DIHEDRALS_INC_HYDROGEN', 'i', [], 10, 8)
+                    + section('DIHEDRALS_WITHOUT_HYDROGEN', 'i', flat(dih), 10, 8))
+
+
+def test_bond_length_check_and_used_terms(tmp_path):
+    cell = F.Cell(['C', 'C', 'C', 'H'], [[1, 1, 1], [2.4, 1, 1], [3.7, 1, 1], [3.7, 2.09, 1]], np.diag([20., 20, 20]))
+    top = tmp_path / 'x.prmtop'
+    write_prmtop(top, ['ca', 'cf', 'ne', 'h4'], [(0, 1, 0), (1, 2, 1), (2, 3, 2)],
+                 k=[350., 450., 340.], r0=[1.40, 1.30, 1.09], angles=[(0, 1, 2)], dihedrals=[(0, 1, 2, 3)])
+    rows, warnings = F.bond_length_check(top, cell, [0, 1, 2, 3])
+    assert {r['bond']: round(r['r0_minus_reference_A'], 3) for r in rows} == \
+        {'ca-cf': 0.0, 'cf-ne': 0.0, 'ne-h4': 0.0}          # ordered by class
+    assert warnings == []
+    rows, warnings = F.bond_length_check(top, F.Cell(cell.el, cell.xyz + [[0, 0, 0], [0, 0, 0], [0.1, 0, 0], [0.1, 0, 0]],
+                                                     cell.M), [0, 1, 2, 3])
+    assert len(warnings) == 1 and 'cf-ne' in warnings[0]
+    used = F.read_prmtop(top)['terms']
+    assert F.term_used('ca-cf-ne-h4', 'DIHE', used) and F.term_used('h4-ne-cf-ca', 'DIHE', used)
+    assert not F.term_used('ca-ca-cf-ne', 'DIHE', used)
+
+
+def test_frcmod_penalties():
+    text = '''Remark
+DIHE
+ca-ca-cf-ne   4    4.000       180.000          -2.000      same as ca-ce-ce-n2
+ca-ca-cf-ne   1    0.820       180.000           1.000      same as ca-ce-ce-n2, penalty score=936.0
+h4-cf-ne-ne   2    1.600       180.000           2.000      same as X -cf-nf-X , penalty score=138.0
+ca-ca-ca-ha   2    1.600       180.000           2.000      same as X -ca-ca-X , penalty score= 40.0
+
+IMPROPER
+cp-nb-cp-nb         1.1          180.0         2.0          Same as ca-n2-ca-n2, penalty score=331.5)
+'''
+    p = F.frcmod_penalties(text)
+    assert [(r['section'], r['term'], r['penalty']) for r in p] == [
+        ('DIHE', 'ca-ca-cf-ne', 936.), ('IMPROPER', 'cp-nb-cp-nb', 331.5), ('DIHE', 'h4-cf-ne-ne', 138.)]
+    assert p[0]['source'] == 'ca-ce-ce-n2'
