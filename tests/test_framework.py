@@ -426,7 +426,7 @@ def converge(tmp_path, amplitude, limit=1e-3, decay=1.5):
     perturbed near the caps by amplitude * exp(-d/decay), fragment neutral."""
     from unittest.mock import patch
     from dynemol_agent import framework_prepare as fp
-    c = F.replicate(polyphenylene(), 12, 1)
+    c = F.replicate(polyphenylene(), 40, 1)
     nb = F.bond_graph(c)
     cls = F.symmetry_classes(c.el, nb)
     cut, calls = F.cut_fragment, []
@@ -472,3 +472,13 @@ def test_unconverged_charges_take_the_best_level_and_warn(tmp_path):
     best = min(abs(lv['residual_e_per_atom']) for lv in levels)
     assert abs(chosen['residual_e_per_atom']) == best
     assert any(n.startswith('WARNING: charges not converged') for n in chosen['notes'])
+
+
+def test_fragment_grows_when_deeper_shells_on_it_do_not_converge(tmp_path):
+    # long-reaching cap perturbation: the second fragment supports shells 5-8 but
+    # never converges on them; a third fragment must be charged
+    chosen, levels, amber = converge(tmp_path, amplitude=0.2, decay=2.5)
+    assert chosen['levels'][-1]['converged']
+    assert len({lv['fragment'] for lv in chosen['levels']}) >= 3
+    assert all(a['residual_e_per_atom'] >= b['residual_e_per_atom'] - 1e-12
+               for a, b in zip(chosen['levels'], chosen['levels'][1:]))

@@ -76,23 +76,34 @@ def _run(command, workdir, log):
                          details=[str(exc)], fix=f'read {workdir / log}.') from None
 
 
-def fragment_charges(big, nb, classes, amber, *, limit=F.CHARGE_RESIDUAL_LIMIT, max_shell=F.MAX_CAP_SHELL):
+def coverage_depth(frag, classes):
+    """Deepest averaging shell the fragment supports: every class keeps an atom
+    more than this many bonds from every cap."""
+    deepest = {}
+    for o, d in zip(frag['origin'], frag['capdist']):
+        if o is not None:
+            deepest[classes[o]] = max(deepest.get(classes[o], 0), d)
+    return min(deepest[c] for c in set(classes)) - 1
+
+
+def fragment_charges(big, nb, classes, amber, *, limit=F.CHARGE_RESIDUAL_LIMIT,
+                     max_fragments=F.MAX_FRAGMENTS):
     """Types and charges from fragments, converged on the neutralization residual.
 
     The class charges are averaged over fragment atoms more than `shell` bonds
-    from every cap, starting at F.CAP_SHELL. While the residual (the sum of the
-    class charges over the cell, before neutralizing) exceeds `limit` e per
-    atom, the shell is raised by one bond: the same fragment is reused while it
-    still has atoms of every class that deep, and a larger fragment is cut and
-    charged with antechamber when it does not. Stops at the first level within
-    the limit, at max_shell, or when the fragment would exceed F.MAX_FRAGMENT
-    atoms; then the level with the smallest residual is used and a warning is
-    recorded. Each fragment runs in amber/fragment_NN; the chosen one is
-    copied to amber/fragment.mol2, fragment_bcc.mol2 and fragment.json.
+    from every cap. The residual (the sum of the class charges over the cell,
+    before neutralizing) measures how much the caps still bias them. Starting
+    at F.CAP_SHELL, each fragment is tried at every shell it supports (no new
+    antechamber run); while the residual exceeds `limit` e per atom, a fragment
+    one shell larger is cut and charged. Stops at the first level within the
+    limit, after max_fragments fragments, or when a fragment would exceed
+    F.MAX_FRAGMENT atoms; then the level with the smallest residual is used and
+    a warning is recorded. Each fragment runs in amber/fragment_NN; the chosen
+    one is copied to amber/fragment.mol2, fragment_bcc.mol2 and fragment.json.
     Returns (chosen level, all levels).
     """
-    levels, fragments, stop = [], [], None
-    for shell in range(F.CAP_SHELL, max_shell + 1):
+    levels, stop, shell = [], None, F.CAP_SHELL
+    for index in range(1, max_fragments + 1):
         try:
             frag = F.cut_fragment(big, nb, classes, cap_shell=shell)
         except AgentError as exc:
@@ -100,40 +111,42 @@ def fragment_charges(big, nb, classes, amber, *, limit=F.CHARGE_RESIDUAL_LIMIT, 
                 raise
             stop = 'no larger fragment: ' + str(exc).splitlines()[0]
             break
-        if not fragments or frag['origin'] != fragments[-1][0]['origin']:
-            if F.electron_count(frag['el']) % 2:
-                raise AgentError('The capped fragment has an odd number of electrons.', stage='fragment',
-                                 fix='this framework needs a hand-made fragment.')
-            work = amber / f'fragment_{len(fragments) + 1:02d}'
-            work.mkdir()
-            F.write_mol2(work / 'fragment.mol2', 'FRAGMENT', 'FRG', frag['el'], frag['xyz'], frag['el'],
-                         [0.0] * len(frag['el']), frag['bonds'])
-            fc = Counter(frag['el'])
-            print(f'    fragment {len(fragments) + 1}: {len(frag["el"])} atoms '
-                  f'({" ".join(f"{e}{fc[e]}" for e in sorted(fc))}), {frag["caps"]} H caps; '
-                  'antechamber (AM1-BCC) ...', flush=True)
-            _run(['antechamber', '-i', 'fragment.mol2', '-fi', 'mol2', '-o', 'fragment_bcc.mol2',
-                  '-fo', 'mol2', '-c', 'bcc', '-nc', '0', '-m', '1', '-at', 'gaff2', '-rn', 'FRG', '-pf', 'y'],
-                 work, 'antechamber.log')
-            fragments.append((frag, work))
-        frag, work = fragments[-1]
-        types, charges, notes, residual = F.transfer(big, nb, classes, frag, work / 'fragment_bcc.mol2',
-                                                     cap_shell=shell, return_residual=True)
-        per_atom = residual / big.n
-        level = dict(shell=shell, fragment=work.name, fragment_atoms=len(frag['el']), residual_e=residual,
-                     residual_e_per_atom=per_atom, converged=abs(per_atom) <= limit)
-        levels.append(dict(level, frag=frag, work=work, types=types, charges=charges, notes=notes))
-        print(f'    charges, shell > {shell}: residual {per_atom:+.5f} e/atom'
-              + ('  (within the limit)' if level['converged'] else ''), flush=True)
-        if level['converged']:
+        if F.electron_count(frag['el']) % 2:
+            raise AgentError('The capped fragment has an odd number of electrons.', stage='fragment',
+                             fix='this framework needs a hand-made fragment.')
+        work = amber / f'fragment_{index:02d}'
+        work.mkdir()
+        F.write_mol2(work / 'fragment.mol2', 'FRAGMENT', 'FRG', frag['el'], frag['xyz'], frag['el'],
+                     [0.0] * len(frag['el']), frag['bonds'])
+        fc = Counter(frag['el'])
+        depth = coverage_depth(frag, classes)
+        print(f'    fragment {index}: {len(frag["el"])} atoms '
+              f'({" ".join(f"{e}{fc[e]}" for e in sorted(fc))}), {frag["caps"]} H caps; '
+              'antechamber (AM1-BCC) ...', flush=True)
+        _run(['antechamber', '-i', 'fragment.mol2', '-fi', 'mol2', '-o', 'fragment_bcc.mol2',
+              '-fo', 'mol2', '-c', 'bcc', '-nc', '0', '-m', '1', '-at', 'gaff2', '-rn', 'FRG', '-pf', 'y'],
+             work, 'antechamber.log')
+        for s_ in range(shell, depth + 1):
+            types, charges, notes, residual = F.transfer(big, nb, classes, frag, work / 'fragment_bcc.mol2',
+                                                         cap_shell=s_, return_residual=True)
+            per_atom = residual / big.n
+            level = dict(shell=s_, fragment=work.name, fragment_atoms=len(frag['el']), residual_e=residual,
+                         residual_e_per_atom=per_atom, converged=abs(per_atom) <= limit)
+            levels.append(dict(level, frag=frag, work=work, types=types, charges=charges, notes=notes))
+            print(f'    charges, shell > {s_}: residual {per_atom:+.5f} e/atom'
+                  + ('  (within the limit)' if level['converged'] else ''), flush=True)
+            if level['converged']:
+                break
+        if levels[-1]['converged']:
             break
+        shell = depth + 1                 # the next fragment must support one more shell
     else:
-        stop = f'deepest shell ({max_shell}) reached'
+        stop = f'{max_fragments} fragments charged'
     chosen = levels[-1] if levels[-1]['converged'] else min(levels, key=lambda lv: abs(lv['residual_e_per_atom']))
-    if abs(chosen['residual_e_per_atom']) > limit:
+    if not chosen['converged']:
         chosen['notes'] = chosen['notes'] + [
-            f'WARNING: charges not converged ({stop}); using shell > {chosen["shell"]}, residual '
-            f'{chosen["residual_e_per_atom"]:+.5f} e/atom, above the {limit:g} limit']
+            f'WARNING: charges not converged ({stop}); using {chosen["fragment"]} with shell > {chosen["shell"]}, '
+            f'residual {chosen["residual_e_per_atom"]:+.5f} e/atom, above the {limit:g} limit']
     for name in ('fragment.mol2', 'fragment_bcc.mol2'):
         shutil.copy2(chosen['work'] / name, amber / name)
     (amber / 'fragment.json').write_text(json.dumps(
