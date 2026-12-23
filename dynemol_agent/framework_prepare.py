@@ -196,7 +196,7 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
     velocities = root / 'velocity_MM.inpt'
     write_velocities(velocities, F.maxwell_boltzmann(big.el, temperature, seed))
     from .card_validation import validate_card
-    result = validate_card(card, structure_pdb, velocities, system_kind='periodic')
+    result = validate_card(card, structure_pdb, velocities, system_kind='framework')
     if not result.ok:
         raise AgentError('Card validation failed.', stage='card', where=card, details=result.errors)
 

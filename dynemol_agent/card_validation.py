@@ -26,15 +26,17 @@ def _real(value):
 def validate_card(card, structure=None, velocities=None, *, system_kind=None):
     """Validate a fresh MM_Dynamics input, optionally with its structure.
 
-    system_kind='isolated' explicitly forbids PBC. No molecular-count heuristic
-    is used as an error. With structure omitted, file checks are incomplete.
+    system_kind='isolated' explicitly forbids PBC; 'periodic' and 'framework'
+    require it ('framework': a periodic covalent solid, one molecule by design,
+    so the one-molecule-with-PBC warning is not given). No molecular-count
+    heuristic is used as an error. With structure omitted, file checks are incomplete.
     Does not modify inputs or launch Dynemol.
     """
     result = ValidationResult()
     error, warn = result.errors.append, result.warnings.append
     card = Path(card)
-    if system_kind not in (None, 'isolated', 'periodic'):
-        raise ValueError('system_kind must be isolated, periodic or None')
+    if system_kind not in (None, 'isolated', 'periodic', 'framework'):
+        raise ValueError('system_kind must be isolated, periodic, framework or None')
     values = {}
     for n, line in enumerate(card.read_text().splitlines(), 1):
         active = line.split('!', 1)[0].strip()
@@ -87,7 +89,7 @@ def validate_card(card, structure=None, velocities=None, *, system_kind=None):
     if pbc is not None:
         if system_kind == 'isolated' and any(pbc):
             error('An explicitly isolated system must not use PBC.')
-        if system_kind == 'periodic' and not any(pbc):
+        if system_kind in ('periodic', 'framework') and not any(pbc):
             error('A periodic system requires PBC.')
     pressure_on = 'pressure_relaxation_time' in values
     if pressure_on:
@@ -135,7 +137,7 @@ def validate_card(card, structure=None, velocities=None, *, system_kind=None):
             error('Species index outside declared N_of_species.')
     if ns and len(expected)==ns and nm is not None and sum(x[1] for x in expected)!=nm:
         error('N_of_molecules disagrees with sum of species counts.')
-    if nm==1 and pbc and any(pbc):
+    if nm==1 and pbc and any(pbc) and system_kind != 'framework':
         warn('One molecule with PBC: verify intended periodic representation (e.g. crystal).')
 
     groups = []

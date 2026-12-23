@@ -118,8 +118,11 @@ def write_production_input(run_root, output=None):
         if card.get('read_velocities', '').strip().lower() not in ('true', 't', '.true.'):
             raise AgentError('The production check card does not read velocities.', stage=STAGE,
                              where=source/'card.inpt')
+        prep = root/'preparation.json'
+        kind = 'framework' if prep.is_file() and json.loads(prep.read_text()).get('kind') == 'framework' \
+            else 'periodic'
         result = validate_card(tmp/'card.inpt', tmp/'input.pdb', tmp/'velocity_MM.inpt',
-                               system_kind='periodic')
+                               system_kind=kind)
         if not result.ok:
             raise AgentError('The production input failed validation.', stage=STAGE,
                              details=result.errors, where=source)

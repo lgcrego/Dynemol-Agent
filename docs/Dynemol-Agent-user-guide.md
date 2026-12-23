@@ -395,6 +395,8 @@ Every segment is validated before it is screened:
 - the reported temperature equal to the one reconstructed from the kinetic energy with `atomic_dof − conserved_dof` (within 0.1 K), which also catches a Dynemol build and an agent that count degrees of freedom differently;
 - bond integrity: every bond of the prepared structure shorter than 1.5 × its prepared length in the final frame. A broken bond stops the run with an error, since continuing would thermalize a different molecule.
 
+**Comparing potential energies between runs.** The absolute potential energy depends on the cutoff and the Wolf damping, through the Wolf self-energy term −(erfc(αR_c)/2R_c + α/√π)·Σq², a constant for given settings. Compare potential energies only between runs with the same cutoff and damping. For tb-dd-h (mean q² = 0.076 e²) the term is −164.7 meV/atom at 11.2 Å and α = 0.268 Å⁻¹, and −153.6 meV/atom at 12 Å and α = 0.25 Å⁻¹; the 144- and 288-atom monolayers differ by +10.5 meV/atom in E pot for this reason alone. The screening is not affected, since it only compares segments of one run.
+
 
 ## 6. Preliminary relaxation
 

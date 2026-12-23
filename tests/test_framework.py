@@ -319,3 +319,19 @@ def test_converted_cell_is_kept_only_on_failure(tmp_path, monkeypatch):
         prepare_framework(xyz, out, supercell=(1,), cutoff=10.)
     assert (out / 'framework_cell.pdb').is_file()
     assert 'framework_cell.pdb' in str(info.value)
+
+
+def test_framework_inputs_pass_card_validation(tmp_path):
+    from dynemol_agent.framework_prepare import write_dynemol_pdb, write_framework_card, write_velocities
+    from dynemol_agent.card_validation import validate_card
+    c = F.replicate(polyphenylene(), 6, 3)
+    write_dynemol_pdb(tmp_path / 'input.pdb', c, ['CA' if e == 'C' else 'HA' for e in c.el], 'COF')
+    write_framework_card(tmp_path / 'card.inpt', 'COF', c.n, 300., 12., 0.25, (1, 1, 0))
+    write_velocities(tmp_path / 'velocity_MM.inpt', F.maxwell_boltzmann(c.el, 300., 1))
+    files = (tmp_path / 'card.inpt', tmp_path / 'input.pdb', tmp_path / 'velocity_MM.inpt')
+    result = validate_card(*files, system_kind='framework')
+    assert result.ok, result.errors
+    assert not any('One molecule' in w for w in result.warnings)
+    assert any('One molecule' in w for w in validate_card(*files, system_kind='periodic').warnings)
+    card = (tmp_path / 'card.inpt').read_text()
+    assert 'pressure_relaxation_time' not in card and 'read_velocities = true' in card

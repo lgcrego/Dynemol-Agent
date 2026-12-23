@@ -260,7 +260,7 @@ class Runner:
             else:
                 prep = prepare_continuation(self.previous, path, [self.previous/n for n in self.names],
                                             duration_ps=regime.duration_ps, steps=regime.steps(),
-                                            updates=regime.updates(), system_kind='periodic')
+                                            updates=regime.updates(), system_kind='framework')
                 if not prep.ok:
                     raise RuntimeError('; '.join(prep.errors))
                 record['preparation_warnings'] = list(prep.warnings)
@@ -318,7 +318,7 @@ def relax(root, launcher, settings=SolidSettings()):
     stage = Stage('stage_01_relax', r.duration_ps, r.steps(), r.updates())
     history = run_workflow(root/'relaxation', root/'input.pdb',
                            [root/'forcefield'/n for n in m['forcefield_files']], root/'card.inpt',
-                           [stage], system_kind='periodic', launcher=launcher,
+                           [stage], system_kind='framework', launcher=launcher,
                            initial_velocities=root/'velocity_MM.inpt')
     stretch = bond_stretch(root/'relaxation'/stage.name, *prepared_bonds(root/'input.pdb'))
     if stretch > settings.criteria.bond_stretch:
