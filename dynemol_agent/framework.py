@@ -37,7 +37,7 @@ Z = {'H': 1, 'B': 5, 'C': 6, 'N': 7, 'O': 8, 'F': 9, 'Si': 14, 'P': 15, 'S': 16,
      'Cl': 17, 'Br': 35}
 XH = {'B': 1.19, 'C': 1.09, 'N': 1.01, 'O': 0.97, 'Si': 1.48, 'S': 1.34, 'P': 1.42}
 CAP_SHELL = 3          # atoms within this many bonds of a cap give no charge (first level)
-MAX_CAP_SHELL = 8      # deepest averaging shell tried while converging the charges
+MAX_FRAGMENTS = 4      # antechamber runs at most while converging the charges
 CHARGE_RESIDUAL_LIMIT = 1e-3   # e per atom: class charges count as converged below this
 SMALL_RING = 8         # largest ring treated as a ring (pores are larger)
 MAX_FRAGMENT = 400     # atoms; AM1-BCC on more than this is slow
