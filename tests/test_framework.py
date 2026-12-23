@@ -1,5 +1,6 @@
 """Periodic framework geometry, fragment cut and charge transfer (numpy only)."""
 from collections import Counter
+import json
 import math
 import numpy as np
 import pytest
@@ -417,3 +418,57 @@ cp-nb-cp-nb         1.1          180.0         2.0          Same as ca-n2-ca-n2,
     assert [(r['section'], r['term'], r['penalty']) for r in p] == [
         ('DIHE', 'ca-ca-cf-ne', 936.), ('IMPROPER', 'cp-nb-cp-nb', 331.5), ('DIHE', 'h4-cf-ne-ne', 138.)]
     assert p[0]['source'] == 'ca-ce-ce-n2'
+
+
+# ------------------------------------------------------------ charge convergence
+def converge(tmp_path, amplitude, limit=1e-3, decay=1.5):
+    """fragment_charges on a ring-only chain with a model antechamber: charges
+    perturbed near the caps by amplitude * exp(-d/decay), fragment neutral."""
+    from unittest.mock import patch
+    from dynemol_agent import framework_prepare as fp
+    c = F.replicate(polyphenylene(), 12, 1)
+    nb = F.bond_graph(c)
+    cls = F.symmetry_classes(c.el, nb)
+    cut, calls = F.cut_fragment, []
+
+    def record(*a, **k):
+        frag = cut(*a, **k)
+        calls.append(frag)
+        return frag
+
+    def antechamber(command, workdir, log):
+        frag = calls[-1]
+        base = {'C': -0.1, 'H': 0.15}                 # C6H4 unit neutral
+        q = np.array([base[e] + (amplitude*np.exp(-d/decay) if e == 'C' else 0.)
+                      for e, d in zip(frag['el'], frag['capdist'])])
+        caps = [i for i, o in enumerate(frag['origin']) if o is None]
+        q[caps] -= q.sum()/len(caps)                  # the caps take up the excess: fragment neutral
+        types = ['ha' if e == 'H' else 'ca' for e in frag['el']]
+        F.write_mol2(workdir/'fragment_bcc.mol2', 'T', 'FRG', frag['el'], frag['xyz'], types, q, frag['bonds'])
+    amber = tmp_path/'amber'
+    amber.mkdir()
+    with patch.object(F, 'cut_fragment', side_effect=record), patch.object(fp, '_run', side_effect=antechamber):
+        chosen, levels = fp.fragment_charges(c, nb, cls, amber, limit=limit)
+    return chosen, levels, amber
+
+
+def test_charges_converge_at_the_first_level_when_the_caps_do_not_matter(tmp_path):
+    chosen, levels, amber = converge(tmp_path, amplitude=0.)
+    assert len(levels) == 1 and chosen['shell'] == F.CAP_SHELL and chosen['levels'][0]['converged']
+    assert (amber/'fragment_bcc.mol2').is_file() and (amber/'fragment_01').is_dir()
+    assert json.loads((amber/'fragment.json').read_text())['cap_shell'] == F.CAP_SHELL
+
+
+def test_charges_deepen_and_grow_until_the_residual_is_small(tmp_path):
+    chosen, levels, amber = converge(tmp_path, amplitude=0.2)
+    res = [abs(lv['residual_e_per_atom']) for lv in chosen['levels']]
+    assert res[0] > 1e-3 and chosen['levels'][-1]['converged'] and chosen is levels[-1]
+    assert len({lv['fragment'] for lv in chosen['levels']}) >= 2          # a larger fragment was charged
+    assert sorted(p.name for p in amber.glob('fragment_*') if p.is_dir())[0] == 'fragment_01'
+
+
+def test_unconverged_charges_take_the_best_level_and_warn(tmp_path):
+    chosen, levels, amber = converge(tmp_path, amplitude=0.2, limit=1e-12)
+    best = min(abs(lv['residual_e_per_atom']) for lv in levels)
+    assert abs(chosen['residual_e_per_atom']) == best
+    assert any(n.startswith('WARNING: charges not converged') for n in chosen['notes'])
