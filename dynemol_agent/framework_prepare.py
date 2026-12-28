@@ -26,6 +26,13 @@ MASS = {'H': 1.00795, 'B': 10.81172, 'C': 12.01078, 'N': 14.00672, 'O': 15.99943
         'F': 18.9984, 'Si': 28.08553, 'P': 30.97376, 'S': 32.06552, 'Cl': 35.45322,
         'Br': 79.9041}
 
+# sqm keywords for every AM1-BCC run: a single point (maxcyc=0) at the given
+# geometry. A free gas-phase optimization of a capped fragment can leave the
+# conformation the lattice holds (an azine twisted by 90 degrees in n3-cof);
+# the geometry is relaxed in the periodic framework instead (anneal). The
+# other two are antechamber's defaults, which -ek replaces.
+SQM_KEYWORDS = "qm_theory='AM1', maxcyc=0, scfconv=1.d-10, ndiis_attempts=700,"
+
 
 def write_framework_card(path, residue, atoms, temperature, cutoff, damping, pbc,
                          dt_fs=0.2, duration_ps=2.0, tau_t_ps=0.1):
@@ -124,7 +131,8 @@ def fragment_charges(big, nb, classes, amber, *, limit=F.CHARGE_RESIDUAL_LIMIT,
               f'({" ".join(f"{e}{fc[e]}" for e in sorted(fc))}), {frag["caps"]} H caps; '
               'antechamber (AM1-BCC) ...', flush=True)
         _run(['antechamber', '-i', 'fragment.mol2', '-fi', 'mol2', '-o', 'fragment_bcc.mol2',
-              '-fo', 'mol2', '-c', 'bcc', '-nc', '0', '-m', '1', '-at', 'gaff2', '-rn', 'FRG', '-pf', 'y'],
+              '-fo', 'mol2', '-c', 'bcc', '-nc', '0', '-m', '1', '-at', 'gaff2', '-rn', 'FRG', '-pf', 'y',
+              '-ek', SQM_KEYWORDS],
              work, 'antechamber.log')
         for s_ in range(shell, depth + 1):
             types, charges, notes, residual = F.transfer(big, nb, classes, frag, work / 'fragment_bcc.mol2',

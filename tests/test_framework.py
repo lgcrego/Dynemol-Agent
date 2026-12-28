@@ -437,6 +437,7 @@ def converge(tmp_path, amplitude, limit=1e-3, decay=1.5):
         return frag
 
     def antechamber(command, workdir, log):
+        assert 'maxcyc=0' in command[command.index('-ek') + 1]      # AM1-BCC at the given geometry
         frag = calls[-1]
         base = {'C': -0.1, 'H': 0.15}                 # C6H4 unit neutral
         q = np.array([base[e] + (amplitude*np.exp(-d/decay) if e == 'C' else 0.)
