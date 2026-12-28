@@ -784,30 +784,87 @@ def _dihedral(p0, p1, p2, p3):
     return degrees(atan2(np.cross(b1, v) @ w, v @ w))
 
 
+def _angle(p0, p1, p2):
+    u, v = p0 - p1, p2 - p1
+    return degrees(acos(max(-1., min(1., u @ v / (np.linalg.norm(u) * np.linalg.norm(v))))))
+
+
+LINEAR_DEG = 170.
+
+
 def torsion_change(a, b, nb):
     """Largest change of a heavy-atom dihedral i-j-k-l between cells a and b (same
-    atoms, followed positions). Returns (degrees, (i, j, k, l)) or (0, None)."""
+    atoms, followed positions). Dihedrals with a nearly linear angle (above
+    LINEAR_DEG in either cell: nitriles, alkynes) are not defined and are skipped.
+    Returns (degrees, (i, j, k, l)) or (0, None)."""
     box = np.diag(a.M)
     best = (0., None)
     for j in range(a.n):
         for k, sk in nb[j]:
             if j > k or 'H' in (a.el[j], a.el[k]):
                 continue
-            ii = [(i, s) for i, s in nb[j] if i != k and a.el[i] != 'H']
-            ll = [(l, s) for l, s in nb[k] if l != j and a.el[l] != 'H']
-            if not ii or not ll:
+            for i, si in nb[j]:
+                if i == k or a.el[i] == 'H':
+                    continue
+                for l, sl in nb[k]:
+                    if l == j or a.el[l] == 'H':
+                        continue
+                    phi, ok = [], True
+                    for c in (a, b):
+                        pj = c.xyz[j]
+                        pk = c.xyz[k] + np.array(sk) * box
+                        pi = c.xyz[i] + np.array(si) * box
+                        pl = pk + (c.xyz[l] + np.array(sl) * box - c.xyz[k])
+                        if max(_angle(pi, pj, pk), _angle(pj, pk, pl)) > LINEAR_DEG:
+                            ok = False
+                            break
+                        phi.append(_dihedral(pi, pj, pk, pl))
+                    if not ok:
+                        continue
+                    d = abs((phi[1] - phi[0] + 180.) % 360. - 180.)
+                    if d > best[0]:
+                        best = (d, (i, j, k, l))
+    return best
+
+
+def small_rings(cell, nb, sizes=(5, 6)):
+    """Rings of heavy atoms with the given sizes, each as [(atom, image), ...]
+    with images relative to its first atom; one entry per ring."""
+    rings, seen = [], set()
+
+    def walk(path):
+        a, sa = path[-1]
+        for b, sb in nb[a]:
+            if cell.el[b] == 'H':
                 continue
-            (i, si), (l, sl) = ii[0], ll[0]
-            phi = []
-            for c in (a, b):
-                pj = c.xyz[j]
-                pk = c.xyz[k] + np.array(sk) * box
-                pi = c.xyz[i] + np.array(si) * box
-                pl = pk + (c.xyz[l] + np.array(sl) * box - c.xyz[k])
-                phi.append(_dihedral(pi, pj, pk, pl))
-            d = abs((phi[1] - phi[0] + 180.) % 360. - 180.)
-            if d > best[0]:
-                best = (d, (i, j, k, l))
+            node = (b, tuple(x + y for x, y in zip(sa, sb)))
+            if node == path[0] and len(path) in sizes:
+                key = frozenset(x for x, _ in path)
+                if key not in seen:
+                    seen.add(key)
+                    rings.append(list(path))
+            elif len(path) < max(sizes) and node not in path and b > path[0][0]:
+                walk(path + [node])
+    for i in range(cell.n):
+        if cell.el[i] != 'H':
+            walk([(i, (0, 0, 0))])
+    return rings
+
+
+def ring_tilt_change(a, b, nb):
+    """Largest angle between a ring's plane in cell a and in cell b (same atoms,
+    followed positions): a ring rotation or tilt, whatever the linkage.
+    Returns (degrees, ring atoms) or (0, None)."""
+    box = np.diag(a.M)
+    best = (0., None)
+    for ring in small_rings(a, nb):
+        normals = []
+        for c in (a, b):
+            p = np.array([c.xyz[x] + np.array(s) * box for x, s in ring])
+            normals.append(np.linalg.svd(p - p.mean(axis=0))[2][2])
+        angle = degrees(acos(min(1., abs(float(normals[0] @ normals[1])))))
+        if angle > best[0]:
+            best = (angle, [x for x, _ in ring])
     return best
 
 

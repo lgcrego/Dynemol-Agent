@@ -510,3 +510,23 @@ def test_torsion_change_sees_a_twist_and_not_a_translation():
     twisted[carbons[1], 2] += 0.3
     angle, quad = F.torsion_change(c, F.Cell(c.el, twisted, c.M), nb)
     assert angle > 5 and carbons[1] in quad
+
+
+def test_torsion_change_skips_linear_groups_and_ring_tilt_sees_a_rotated_ring():
+    # benzonitrile-like: a ring with a C#N on one carbon, in a large box
+    r, el, xyz = 1.39, [], []
+    for k in range(6):
+        t = math.radians(60 * k)
+        el.append('C'); xyz.append([r * math.cos(t), r * math.sin(t), 0.])
+    el += ['C', 'N']; xyz += [[r + 1.44, 0, 0], [r + 1.44 + 1.16, 0, 0]]
+    c = F.Cell(el, np.array(xyz) + 10., np.diag([20., 20., 20.]))
+    nb = F.bond_graph(c)
+    bent = c.xyz.copy()
+    bent[7] += [0, 0.05, 0.05]                     # nitrile N moves a little off the axis
+    assert F.torsion_change(c, F.Cell(el, bent, c.M), nb)[0] == 0.   # undefined dihedrals skipped
+    assert len(F.small_rings(c, nb)) == 1
+    t = math.radians(40)                           # rotate the ring by 40 deg about x
+    rot = np.array([[1, 0, 0], [0, math.cos(t), -math.sin(t)], [0, math.sin(t), math.cos(t)]])
+    turned = (c.xyz - 10.) @ rot.T + 10.
+    angle, ring = F.ring_tilt_change(c, F.Cell(el, turned, c.M), nb)
+    assert abs(angle - 40.) < 1e-6 and sorted(ring) == list(range(6))

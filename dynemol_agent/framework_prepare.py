@@ -491,14 +491,16 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
         prmtop, inpcrd, bond_rows, bond_warnings = top['prmtop'], top['inpcrd'], top['bond_rows'], top['bond_warnings']
         dq = np.abs(new - charges)
         angle, quad = F.torsion_change(big, cell, nb)
+        tilt, ring = F.ring_tilt_change(big, cell, nb)
         rq.update(pass_=k, max_charge_change_e=float(dq.max()), rms_charge_change_e=float(np.sqrt(np.mean(dq**2))),
-                  largest_torsion_change_deg=angle, torsion_atoms=list(quad) if quad else None)
+                  largest_torsion_change_deg=angle, torsion_atoms=list(quad) if quad else None,
+                  largest_ring_tilt_change_deg=tilt, ring_atoms=ring)
         rq['pass'] = rq.pop('pass_')
         recharges.append(rq)
         charges, notes_q = new, notes_new
         print(f'    recharge {k}: residual {rq["residual_e_per_atom"]:+.5f} e/atom; charge change max '
-              f'{rq["max_charge_change_e"]:.4f} e, rms {rq["rms_charge_change_e"]:.4f} e; largest torsion '
-              f'change from the input {angle:.1f} deg', flush=True)
+              f'{rq["max_charge_change_e"]:.4f} e, rms {rq["rms_charge_change_e"]:.4f} e; largest change from the '
+              f'input: torsion {angle:.1f} deg, ring tilt {tilt:.1f} deg', flush=True)
         if rq['max_charge_change_e'] < RECHARGE_LIMIT_E:
             break
     notes_q = notes_q + notes_a
