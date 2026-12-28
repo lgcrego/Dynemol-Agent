@@ -262,7 +262,7 @@ class AnnealSettings:
     # or: the local geometry the charges depend on has settled over a chunk
     settled_bond_A: float = 0.002
     settled_angle_deg: float = 0.5
-    settled_torsion_deg: float = 2.0
+    settled_torsion_deg: float = 4.0             # charges ~ sin^2: 4 deg moves them by ~0.0003 e
     bond_stretch: float = 1.5
 
 
