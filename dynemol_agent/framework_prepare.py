@@ -238,8 +238,10 @@ def prepare_framework(structure, output, *, supercell=None, residue='COF', tempe
 class AnnealSettings:
     """Relaxation of the framework at the fixed cell before the final charges:
     Dynemol NVT with a 0 K Berendsen bath (velocity-scaling friction, atomic
-    thermostat), in chunks that each start at rest from the previous end, until
-    the potential energy changes by less than tolerance over a chunk. Each pass
+    thermostat), in chunks, until
+    the potential energy changes by less than tolerance over a chunk. Chunks after
+    the first continue exactly from the previous one (binary coordinates and
+    velocities), so the cuts only serve the stopping test. Each pass
     starts from the structure displaced at random (Gaussian, displacement_A per
     component, no net shift): damped dynamics from rest cannot leave a symmetric
     saddle (a planar layer stays exactly planar), the displaced start can."""
@@ -260,7 +262,7 @@ def anneal(work, cell, nb, types, residue, forcefield, launcher, periodic, setti
     from a randomly displaced start. Returns (relaxed cell, followed from `cell`,
     and the record)."""
     from .analysis import NUCLEAR, read_series
-    from .continuation import read_final_frame
+    from .continuation import prepare_continuation, read_final_frame
     from .dynemol import prepare_run, run
     from .run_validation import check_run
     s = settings
@@ -275,14 +277,24 @@ def anneal(work, cell, nb, types, residue, forcefield, launcher, periodic, setti
     kick -= kick.mean(axis=0)
     current = F.Cell(cell.el, cell.xyz + kick, cell.M)
     chunks, previous_end, converged = [], None, False
+    steps = round(1000 * s.chunk_ps / s.dt_fs)
+    previous = None
     for k in range(1, s.max_chunks + 1):
-        start, path = work / f'start_{k:02d}.pdb', work / f'chunk_{k:02d}'
-        write_dynemol_pdb(start, F.fold(current, periodic), types, residue)
+        path = work / f'chunk_{k:02d}'
         try:
-            prepare_run(path, start, forcefield, work / 'card.inpt', system_kind='framework')
+            if previous is None:          # the displaced structure, at rest
+                start = work / 'start.pdb'
+                write_dynemol_pdb(start, F.fold(current, periodic), types, residue)
+                prepare_run(path, start, forcefield, work / 'card.inpt', system_kind='framework')
+            else:                         # exact continuation: binary coordinates and velocities
+                prep = prepare_continuation(previous, path, [previous / f.name for f in forcefield],
+                                            duration_ps=s.chunk_ps, steps=steps, system_kind='framework')
+                if not prep.ok:
+                    raise ValueError('; '.join(prep.errors))
         except (OSError, ValueError) as exc:
             raise AgentError('The annealing run could not be prepared.', stage='anneal', where=path,
                              details=[str(exc)]) from None
+        previous = path
         run(path, launcher=launcher)
         checked = check_run(path)
         if not checked.ok:

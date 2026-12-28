@@ -124,8 +124,14 @@ class Dynemol:
         return lines, np.array([[float(l[30:38]), float(l[38:46]), float(l[46:54])] for l in lines])
 
     def run(self, path, launcher=None):
+        import struct
         self.runs.append(path.name)
         lines, xyz = self._read(path / 'input.pdb')
+        binary = path / 'sandbox.trunk' / 'coords.inpt'
+        if binary.is_file():                      # a continuation starts from the exact coordinates
+            raw = binary.read_bytes()
+            rec = struct.Struct('<ii3s2s2s3d')
+            xyz = np.array([rec.unpack_from(raw, 44 + k * rec.size)[5:] for k in range(len(lines))])
         cryst = next(l for l in open(path / 'input.pdb') if l.startswith('CRYST1'))
         box = np.array([float(cryst[6:15]), float(cryst[15:24]), float(cryst[24:33])])
         if self.target is None:                   # from the undisplaced structure of the pass
@@ -149,8 +155,14 @@ class Dynemol:
         (path / 'ancillary.trunk').mkdir(exist_ok=True)
         (path / 'ancillary.trunk' / 'nuclear_dyn.dat').write_text(''.join(rows))
         atoms = ''.join(l[:30] + f'{p[0]:8.3f}{p[1]:8.3f}{p[2]:8.3f}' + l[54:] for l, p in zip(lines, x))
-        (path / 'frames.pdb').write_text(f'model trajectory\nTITLE     t= {steps * 0.0005:.4f}\n{cryst}MODEL        1\n'
+        (path / 'frames.pdb').write_text(f'model trajectory\nTITLE     t= {steps * 0.0005:.6f}\n{cryst}MODEL        1\n'
                                          f'{atoms}MASTER\nEND\n')
+        (path / 'velocity_MM.out').write_text(''.join('0.0 0.0 0.0\n' for _ in lines))
+        rec = struct.Struct('<ii3s2s2s3d')
+        (path / 'sandbox.trunk').mkdir(exist_ok=True)
+        (path / 'sandbox.trunk' / 'coords.out').write_bytes(
+            struct.pack('<8siii3d', b'DYNCOORD', 1, len(lines), steps, *box)
+            + b''.join(rec.pack(k + 1, 1, b'COF', b'C ', b'  ', *p) for k, p in enumerate(x)))
 
     def check(self, path, **kw):
         from dynemol_agent.run_validation import RunResult
@@ -175,10 +187,14 @@ def test_anneal_relaxes_the_framework_and_recharges_at_the_relaxed_geometry(tmp_
     assert a['converged'] and len(a['chunks']) >= 2 and a['energy_change_eV_per_atom'] < 0
     assert dyn.runs[:2] == ['chunk_01', 'chunk_02']
     # the first chunk starts from the structure displaced at random, about 0.02 A per component
-    start, plain = F.read_pdb(out / 'anneal_01' / 'start_01.pdb'), F.read_pdb(out / 'anneal_01' / 'input.pdb')
+    start, plain = F.read_pdb(out / 'anneal_01' / 'start.pdb'), F.read_pdb(out / 'anneal_01' / 'input.pdb')
     d = start.xyz - plain.xyz
     assert 0.01 < d.std() < 0.03 and np.allclose(d.mean(axis=0), 0, atol=2e-3)
     assert 0.025 < a['displacement_rms_A'] < 0.045
+    # later chunks continue exactly: each starts where the previous one ended (no restart jump)
+    for prev, nxt in zip(a['chunks'], a['chunks'][1:]):
+        assert abs(nxt['potential_start_eV'] - prev['potential_end_eV']) < 1e-9
+    assert (out / 'anneal_01' / 'chunk_02' / 'sandbox.trunk' / 'coords.inpt').is_file()
     anneal_card = (out / 'anneal_01' / 'card.inpt').read_text()
     assert 'temperature = 0\n' in anneal_card and 'read_velocities = false' in anneal_card
     assert 'read_velocities = true' in (out / 'card.inpt').read_text()
