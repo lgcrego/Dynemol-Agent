@@ -545,6 +545,20 @@ def test_local_change_ignores_a_gentle_bend_and_sees_a_bond_change():
     assert F.local_change(c, F.Cell(c.el, stretched, c.M), nb)['bond_A'] > 0.02
 
 
+def test_heavy_bond_change_ignores_rigid_motion_and_hydrogens():
+    c = F.replicate(polyphenylene(), 2, 1)
+    nb = F.bond_graph(c)
+    assert F.heavy_bond_change(c, F.Cell(c.el, c.xyz + 0.4, c.M), nb)['rms_A'] < 1e-9
+    h = c.xyz.copy()
+    h[[i for i, e in enumerate(c.el) if e == 'H']] += 0.1           # only C-H bonds change
+    assert F.heavy_bond_change(c, F.Cell(c.el, h, c.M), nb)['max_A'] < 1e-9
+    heavy = [i for i, e in enumerate(c.el) if e != 'H']
+    moved = c.xyz.copy()
+    moved[heavy[0]] += 0.1 * (moved[heavy[0]] - moved[heavy[1]]) / np.linalg.norm(moved[heavy[0]] - moved[heavy[1]])
+    d = F.heavy_bond_change(c, F.Cell(c.el, moved, c.M), nb)
+    assert 0.05 < d['max_A'] <= 0.1 + 1e-9 and d['rms_A'] < d['max_A']
+
+
 # ------------------------------------------------------------ bond types and AM1-BCC
 def test_bond_codes_kekule_aromatic_imine_and_nitrile():
     # 4-cyano-benzaldimine-like: ring, C=N-H imine, C#N nitrile, hydrogens

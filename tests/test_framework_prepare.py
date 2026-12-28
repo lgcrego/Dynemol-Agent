@@ -184,7 +184,7 @@ def prepare_annealed(tmp_path, monkeypatch, dyn=None, **kw):
     return m, out, tools, dyn
 
 
-def test_anneal_relaxes_the_framework_and_recharges_at_the_relaxed_geometry(tmp_path, monkeypatch):
+def test_anneal_relaxes_the_framework_and_recharges_at_the_relaxed_geometry(tmp_path, monkeypatch, capsys):
     m, out, tools, dyn = prepare_annealed(tmp_path, monkeypatch)
     a = m['annealing'][0]
     assert a['converged'] and len(a['chunks']) >= 2 and a['energy_change_eV_per_atom'] < 0
@@ -214,6 +214,20 @@ def test_anneal_relaxes_the_framework_and_recharges_at_the_relaxed_geometry(tmp_
     assert r['pass'] == 1 and r['max_charge_change_e'] > 1e-3 and r['largest_torsion_change_deg'] > 1
     assert m['geometry'].startswith('relaxed') and 'amber/recharge_01/COF.prmtop' in m['files']
     assert abs(m['net_charge']) < 1e-9 and m['checks']['bond_length_warnings'] == []
+    g = m['geometry_change']
+    assert 0 < g['rms_A'] < fp.INPUT_RELAX_NOTE_A and g['max_A'] >= g['rms_A']
+    assert 'input geometry: heavy-atom bonds changed by rms' in capsys.readouterr().out
+    assert not any('may not be relaxed' in n for n in m['charge_transfer'])
+
+
+def test_large_changes_suggest_another_recharge_and_flag_the_input(tmp_path, monkeypatch):
+    monkeypatch.setattr(fp, 'RECHARGE_SUGGEST_E', 1e-4)
+    monkeypatch.setattr(fp, 'INPUT_RELAX_NOTE_A', 1e-5)
+    m, out, tools, dyn = prepare_annealed(tmp_path, monkeypatch)
+    notes = m['charge_transfer']
+    assert any('consider --recharge 2' in n for n in notes)
+    assert any('the input may not be relaxed' in n for n in notes)
+    assert m['recharge']['suggest_another_above_e'] == 1e-4
 
 
 def test_recharge_iterates_until_the_charges_stop_changing(tmp_path, monkeypatch):

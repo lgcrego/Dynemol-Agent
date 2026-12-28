@@ -851,6 +851,21 @@ def local_change(a, b, nb):
     return dict(bond_A=float(bond), angle_deg=float(angle), torsion_deg=float(torsion_change(a, b, nb)[0]))
 
 
+def heavy_bond_change(a, b, nb):
+    """rms and largest change (A) of the heavy-atom bond lengths from cell a to
+    cell b (same atoms, followed positions). A DFT-relaxed input changes by about
+    0.01 A rms on relaxing in GAFF2; an idealized one (a CIF) by several times that."""
+    box = np.diag(a.M)
+    d = []
+    for i in range(a.n):
+        for j, s in nb[i]:
+            if i < j and a.el[i] != 'H' and a.el[j] != 'H':
+                r = [np.linalg.norm(c.xyz[j] + np.array(s) * box - c.xyz[i]) for c in (a, b)]
+                d.append(r[1] - r[0])
+    d = np.array(d) if d else np.zeros(1)
+    return dict(rms_A=float(np.sqrt(np.mean(d**2))), max_A=float(np.abs(d).max()))
+
+
 def small_rings(cell, nb, sizes=(5, 6)):
     """Rings of heavy atoms with the given sizes, each as [(atom, image), ...]
     with images relative to its first atom; one entry per ring."""

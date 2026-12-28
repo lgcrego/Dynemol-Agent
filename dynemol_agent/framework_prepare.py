@@ -315,6 +315,8 @@ class AnnealSettings:
 
 
 RECHARGE_LIMIT_E = 1e-3     # largest charge change that ends --recharge iterations
+RECHARGE_SUGGEST_E = 0.02   # a larger change in the last pass suggests another --recharge pass
+INPUT_RELAX_NOTE_A = 0.03   # heavy-bond rms change on relaxing above which the input looks unrelaxed
 
 
 def anneal(work, cell, nb, types, residue, forcefield, launcher, periodic, settings=AnnealSettings(), seed=None):
@@ -577,6 +579,20 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
               f'input: torsion {angle:.1f} deg, ring tilt {tilt:.1f} deg', flush=True)
         if rq['max_charge_change_e'] < RECHARGE_LIMIT_E:
             break
+    geometry_change = None
+    if recharges:
+        geometry_change = dict(F.heavy_bond_change(big, cell, nb), note_above_A=INPUT_RELAX_NOTE_A)
+        print(f'    input geometry: heavy-atom bonds changed by rms {geometry_change["rms_A"]:.3f} A '
+              f'(largest {geometry_change["max_A"]:.3f} A) on relaxing', flush=True)
+        if geometry_change['rms_A'] > INPUT_RELAX_NOTE_A:
+            notes_a.append(f'NOTE: heavy-atom bonds changed by rms {geometry_change["rms_A"]:.3f} A on relaxing '
+                           f'(a DFT-relaxed input changes by about 0.01 A); the input may not be relaxed '
+                           f'(e.g. an idealized CIF geometry)')
+        last_dq = recharges[-1]['max_charge_change_e']
+        if last_dq > RECHARGE_SUGGEST_E:
+            notes_a.append(f'NOTE: the last recharge changed a charge by {last_dq:.3f} e; the last annealing ran '
+                           f'with the earlier charges, so consider --recharge {len(recharges) + 1} to check that '
+                           f'geometry and charges are consistent')
     notes_q = notes_q + notes_a
     inputs = write_inputs(root, F.fold(cell, periodic), types, residue, prmtop, inpcrd, temperature, cutoff,
                           damping, periodic, velocities=F.maxwell_boltzmann(big.el, temperature, seed))
@@ -605,7 +621,9 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
                       elements=dict(fc), directory=chosen['work'].name),
         charge_convergence=dict(limit_e_per_atom=chosen['limit'], levels=chosen['levels']),
         geometry='relaxed in Dynemol at the fixed cell (anneal)' if recharges else 'input',
-        annealing=annealing, recharge=dict(passes_requested=recharge, limit_e=RECHARGE_LIMIT_E, passes=recharges),
+        geometry_change=geometry_change,
+        annealing=annealing, recharge=dict(passes_requested=recharge, limit_e=RECHARGE_LIMIT_E,
+                                                  suggest_another_above_e=RECHARGE_SUGGEST_E, passes=recharges),
         charge_transfer=notes_q, net_charge=float(np.sum(charges)),
         checks=dict(type_pairs='pass', bond_lengths=bond_rows, bond_length_warnings=bond_warnings,
                     bond_length_limit_A=F.BOND_LENGTH_WARNING_A, parmchk2_penalties=penalties,
