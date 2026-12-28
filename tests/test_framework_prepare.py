@@ -271,3 +271,13 @@ def test_annealing_stops_when_the_local_geometry_has_settled(tmp_path, monkeypat
     assert a['converged'] and a['stopped_by'] == 'local geometry' and len(a['chunks']) < settings.max_chunks
     last = a['chunks'][-1]['local_change']
     assert last['bond_A'] < settings.settled_bond_A and last['torsion_deg'] < settings.settled_torsion_deg
+
+
+def test_boron_stops_at_the_input_with_a_note():
+    from dynemol_agent.errors import AgentError
+    with pytest.raises(AgentError, match='boron') as exc:
+        fp.check_elements(['C', 'H', 'O', 'B', 'B'])
+    assert exc.value.stage == 'input' and 'GAFF2 has no boron atom type' in exc.value.fix
+    with pytest.raises(AgentError, match='Si'):
+        fp.check_elements(['C', 'H', 'Si'])
+    fp.check_elements(['C', 'H', 'N', 'O', 'S', 'F', 'Cl'])        # supported: no error

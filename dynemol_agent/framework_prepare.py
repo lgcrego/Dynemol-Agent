@@ -122,7 +122,7 @@ def am1bcc_charges(work, frag):
         except ValueError as exc:
             raise AgentError(f'No valid bond-order structure for the capped fragment: {exc}.',
                              stage='fragment', where=work / 'fragment.mol2',
-                             fix='the fragment must be a neutral closed-shell molecule of H, B, C, N, O, '
+                             fix='the fragment must be a neutral closed-shell molecule of H, C, N, O, '
                                  'S and halogens; check the structure (missing H, charged groups).') from None
         source = (f'connectivity (antechamber bondtype gave atoms {", ".join(map(str, bad[:6]))} '
                   f'an impossible valence)')
@@ -223,6 +223,28 @@ def write_velocities(path, velocities):
     Path(path).write_text(''.join(f'{v[0]:16.6f}{v[1]:16.6f}{v[2]:16.6f}\n' for v in velocities))
 
 
+GAFF2_ELEMENTS = ('H', 'C', 'N', 'O', 'F', 'P', 'S', 'Cl', 'Br', 'I')   # GAFF2 types and AM1-BCC corrections
+BORON_NOTE = ('NOTE: boron is not supported. GAFF2 has no boron atom type, AM1-BCC has no bond charge '
+              'corrections for B-O or B-C, and antechamber cannot assign bond types around boron, so a '
+              'boronate-ester or boroxine framework cannot be parameterized with GAFF2/AM1-BCC. It needs '
+              'boron parameters from outside GAFF2 (e.g. Chiacchio et al., Molecules 2023, 28, 2866, for '
+              'aryl boronates), which the agent cannot use yet.')
+
+
+def check_elements(el):
+    """Stop before any work when the structure has elements outside GAFF2/AM1-BCC."""
+    other = sorted(set(el) - set(GAFF2_ELEMENTS))
+    if not other:
+        return
+    count = Counter(el)
+    found = ', '.join(f'{e} ({count[e]})' for e in other)
+    if other == ['B']:
+        raise AgentError(f'The structure contains boron: {found}.', stage='input', fix=BORON_NOTE)
+    raise AgentError(f'The structure contains elements outside GAFF2/AM1-BCC: {found}.', stage='input',
+                     fix=(BORON_NOTE + ' ' if 'B' in other else '') +
+                     f'GAFF2 with AM1-BCC charges covers {", ".join(GAFF2_ELEMENTS)}.')
+
+
 def prepare_framework(structure, output, *, supercell=None, residue='COF', temperature=300.,
                       cutoff=None, damping=None, seed=None, recharge=1, launcher=None,
                       anneal_settings=None):
@@ -239,6 +261,8 @@ def prepare_framework(structure, output, *, supercell=None, residue='COF', tempe
         raise AgentError(f'--temperature must be positive (got {temperature}).', stage='input')
     if not isinstance(recharge, int) or isinstance(recharge, bool) or recharge < 0:
         raise AgentError(f'--recharge must be a nonnegative integer (got {recharge}).', stage='input')
+    source = F.read_cell(structure)
+    check_elements(source.el)                         # unsupported elements stop before anything else
     if recharge:
         from .dynemol import resolve_launcher
         launcher = resolve_launcher(launcher)          # fail before any work, not after the charges
@@ -248,7 +272,6 @@ def prepare_framework(structure, output, *, supercell=None, residue='COF', tempe
                              fix='activate the AmberTools environment; see dynemol-agent check-env.')
 
     # ---- cell
-    source = F.read_cell(structure)
     ortho, notes = F.to_orthorhombic(source)
     periodic, notes_p = F.periodicity(ortho, cutoff)
     if supercell and len(supercell) != sum(periodic):
