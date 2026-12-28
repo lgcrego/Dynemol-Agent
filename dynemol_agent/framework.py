@@ -1064,7 +1064,7 @@ def bond_codes(el, bonds):
             raise ValueError(f'atom {a + 1} ({el[a]}) cannot get the multiple bond its valence needs')
         return cand
     while True:            # forced bonds: an atom with one partner left (nitrile N, carbonyl O) first,
-        progress = False   # then an atom that needs one extra bond to each partner (allene centre)
+        progress = False   # then a triple bond (alkyne), then one extra bond to each partner (allene centre)
         for a in range(n):
             if rem[a] > 0 and len(cand := candidates(a)) == 1:
                 b, k = cand[0]
@@ -1072,6 +1072,14 @@ def bond_codes(el, bonds):
                     raise ValueError(f'atoms {a + 1} and {b + 1}: no consistent bond order')
                 add(k, a, b, rem[a])
                 progress = True
+        if progress:
+            continue
+        for a in range(n):     # a triple bond with the one partner that also needs two (alkyne C#C)
+            if rem[a] >= 2 and len(full := [(b, k) for b, k in candidates(a) if rem[b] >= rem[a]]) == 1:
+                b, k = full[0]
+                add(k, a, b, rem[a])
+                progress = True
+                break
         if progress:
             continue
         for a in range(n):

@@ -714,3 +714,18 @@ def test_keto_enamine_cut_moves_past_exocyclic_double_bonds():
               for i, o_ in enumerate(frag['origin']) if o_ is None]
     assert {frag['el'][j] for j in capped} == {'N'}
     assert F.valence_errors(frag['el'], bonds, F.bond_codes(frag['el'], bonds)) == []
+
+
+def test_bond_codes_alkyne_is_a_triple_bond_and_allene_stays_cumulated():
+    # diphenylacetylene: Ph-C#C-Ph, not Ph=C=C=Ph
+    el = ['C'] * 14 + ['H'] * 10
+    ring = lambda o: [(o + k, o + (k + 1) % 6) for k in range(6)]
+    bonds = ring(0) + ring(6) + [(0, 12), (12, 13), (13, 6)]
+    hs = [1, 2, 3, 4, 5, 7, 8, 9, 10, 11]
+    bonds += [(c, 14 + k) for k, c in enumerate(hs)]
+    c = F.bond_codes(el, bonds)
+    assert c[13] == 3 and c[12] == 1 and c[14] == 1
+    assert sorted(c[:6]) == [7, 7, 7, 8, 8, 8] and sorted(c[6:12]) == [7, 7, 7, 8, 8, 8]
+    assert F.bond_codes(['O', 'C', 'O'], [(0, 1), (1, 2)]) == [2, 2]                 # CO2
+    assert F.bond_codes(['C', 'C', 'C', 'H', 'H', 'H', 'H'],
+                        [(0, 1), (1, 2), (0, 3), (0, 4), (2, 5), (2, 6)])[:2] == [2, 2]   # allene
