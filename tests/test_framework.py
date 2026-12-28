@@ -305,7 +305,7 @@ def test_converted_cell_is_kept_only_on_failure(tmp_path, monkeypatch):
     from dynemol_agent.framework_prepare import prepare_framework
     bindir = tmp_path / 'bin'
     bindir.mkdir()
-    for prog in ('antechamber', 'parmchk2', 'tleap'):
+    for prog in ('antechamber', 'am1bcc', 'atomtype', 'parmchk2', 'tleap'):
         exe = bindir / prog
         exe.write_text('#!/bin/sh\nexit 1\n')
         exe.chmod(0o755)
@@ -436,9 +436,8 @@ def converge(tmp_path, amplitude, limit=1e-3, decay=1.5):
         calls.append(frag)
         return frag
 
-    def antechamber(command, workdir, log):
-        assert 'maxcyc=0' in command[command.index('-ek') + 1]      # AM1-BCC at the given geometry
-        frag = calls[-1]
+    def am1bcc(workdir, frag):
+        assert calls[-1] is frag
         base = {'C': -0.1, 'H': 0.15}                 # C6H4 unit neutral
         q = np.array([base[e] + (amplitude*np.exp(-d/decay) if e == 'C' else 0.)
                       for e, d in zip(frag['el'], frag['capdist'])])
@@ -448,7 +447,7 @@ def converge(tmp_path, amplitude, limit=1e-3, decay=1.5):
         F.write_mol2(workdir/'fragment_bcc.mol2', 'T', 'FRG', frag['el'], frag['xyz'], types, q, frag['bonds'])
     amber = tmp_path/'amber'
     amber.mkdir()
-    with patch.object(F, 'cut_fragment', side_effect=record), patch.object(fp, '_run', side_effect=antechamber):
+    with patch.object(F, 'cut_fragment', side_effect=record), patch.object(fp, 'am1bcc_charges', side_effect=am1bcc):
         chosen, levels = fp.fragment_charges(c, nb, cls, amber, limit=limit)
     return chosen, levels, amber
 
@@ -544,3 +543,85 @@ def test_local_change_ignores_a_gentle_bend_and_sees_a_bond_change():
     stretched = c.xyz.copy()
     stretched[1] += (stretched[1] - stretched[0]) * 0.02
     assert F.local_change(c, F.Cell(c.el, stretched, c.M), nb)['bond_A'] > 0.02
+
+
+# ------------------------------------------------------------ bond types and AM1-BCC
+def test_bond_codes_kekule_aromatic_imine_and_nitrile():
+    # 4-cyano-benzaldimine-like: ring, C=N-H imine, C#N nitrile, hydrogens
+    el = ['C'] * 6 + ['C', 'N', 'H', 'H', 'C', 'N'] + ['H'] * 4
+    bonds = [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 0),       # ring
+             (0, 6), (6, 7), (7, 8), (6, 9),                        # CH=NH
+             (3, 10), (10, 11),                                     # C#N
+             (1, 12), (2, 13), (4, 14), (5, 15)]
+    c = F.bond_codes(el, bonds)
+    assert sorted(c[:6]) == [7, 7, 7, 8, 8, 8]                      # aromatic ring
+    assert c[7] == 2 and c[6] == 1 and c[11] == 3 and c[10] == 1    # C=N imine, C#N nitrile
+    with pytest.raises(ValueError):
+        F.bond_codes(['C', 'C', 'H', 'H', 'H'], [(0, 1), (0, 2), (0, 3), (1, 4)])   # a radical
+    # the cross-conjugated core of 4pe-1p: a C=C carrying two phenyls on each carbon
+    el, bonds = ['C', 'C'], [(0, 1)]
+    for root in (0, 0, 1, 1):
+        s0 = len(el)
+        el += ['C'] * 6
+        bonds += [(root, s0)] + [(s0 + k, s0 + (k + 1) % 6) for k in range(6)]
+        for k in range(1, 6):
+            el.append('H')
+            bonds.append((s0 + k, len(el) - 1))
+    c = F.bond_codes(el, bonds)
+    assert c[0] == 2 and c.count(8) == 12 and c.count(7) == 12       # C=C, four aromatic phenyls
+
+
+def _ac_line(k, name, xyz, q, t):
+    return f'ATOM{k:7d}  {name:<4s}FRG     1    {xyz[0]:8.3f}{xyz[1]:8.3f}{xyz[2]:8.3f}{q:10.6f}{t:>10s}'
+
+
+def test_am1bcc_chain_keeps_our_bond_types_and_equalizes_equivalent_atoms(tmp_path):
+    from unittest.mock import patch
+    from dynemol_agent import framework_prepare as fp
+    c = F.replicate(polyphenylene(), 6, 1)
+    nb = F.bond_graph(c)
+    frag = F.cut_fragment(c, nb, F.symmetry_classes(c.el, nb), cap_shell=1)
+    F.write_mol2(tmp_path / 'fragment.mol2', 'F', 'FRG', frag['el'], frag['xyz'], frag['el'],
+                 [0.] * len(frag['el']), frag['bonds'])
+    seen = []
+
+    def run(command, work, log):
+        seen.append(list(command))
+        if command[0] == 'antechamber' and '-fo' in command and command[command.index('-o') + 1] == 'fragment.ac':
+            lines = [_ac_line(k + 1, f'{e}{k:03d}', p, 0., e) for k, (e, p) in enumerate(zip(frag['el'], frag['xyz']))]
+            lines += [f'BOND{k + 1:5d}{a + 1:5d}{b + 1:5d}{1:5d}   X Y' for k, (a, b) in enumerate(frag['bonds'])]
+            (work / 'fragment.ac').write_text('\n'.join(lines) + '\n')
+        elif command[0] == 'antechamber':                 # -c mul: model charges, symmetry broken on purpose
+            assert '-j' in command and command[command.index('-j') + 1] == '0'
+            assert 'maxcyc=0' in command[command.index('-ek') + 1]
+            src = (work / 'fragment_bonds.ac').read_text().splitlines()
+            out, k = [], 0
+            for l in src:
+                if l.startswith('ATOM'):
+                    e = l.split()[-1]
+                    q = (0.15 if e == 'H' else -0.1 * len([1 for a, b in frag['bonds'] if k in (a, b) and frag['el'][a + b - k] == 'H']))
+                    q += 0.01 * (-1) ** k                  # equivalent atoms differ by +-0.01
+                    l = _ac_line(k + 1, l.split()[2][:4], [float(x) for x in l.split()[4:7]], q, e)
+                    k += 1
+                out.append(l)
+            (work / 'fragment_mul.ac').write_text('\n'.join(out) + '\n')
+        elif command[0] == 'am1bcc':
+            (work / 'fragment_bcc.ac').write_text((work / 'fragment_pre.ac').read_text())
+        elif command[0] == 'atomtype':
+            lines = [l[:-10] + ('ha' if l.split()[-1] == 'H' else 'ca').rjust(10) if l.startswith('ATOM') else l
+                     for l in (work / 'fragment_bcc.ac').read_text().splitlines()]
+            (work / 'fragment_typed.ac').write_text('\n'.join(lines) + '\n')
+    with patch.object(fp, '_run', side_effect=run):
+        fp.am1bcc_charges(tmp_path, frag)
+    assert [x[0] for x in seen] == ['antechamber', 'antechamber', 'am1bcc', 'atomtype']
+    assert seen[2][seen[2].index('-j') + 1] == '1'
+    pre = [int(l.split()[4]) for l in (tmp_path / 'fragment_pre.ac').read_text().splitlines() if l.startswith('BOND')]
+    assert pre == F.bond_codes(frag['el'], frag['bonds']) and 7 in pre and 8 in pre
+    atoms = F.read_mol2_atoms(tmp_path / 'fragment_bcc.mol2')
+    cls = F.symmetry_classes(frag['el'], [[(b, (0, 0, 0)) for b in
+                                           [y if x == i else x for x, y in frag['bonds'] if i in (x, y)]]
+                                          for i in range(len(frag['el']))])
+    for k in set(cls):
+        q = {round(atoms[i][2], 6) for i in range(len(cls)) if cls[i] == k}
+        assert len(q) == 1                                 # equivalent atoms share one charge
+    assert {a[1] for a in atoms} == {'ca', 'ha'}

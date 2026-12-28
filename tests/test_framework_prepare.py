@@ -45,22 +45,24 @@ class Tools:
     def __init__(self, charge_shift=0., kappa=2.0, retype_after=None):
         self.calls, self.charge_shift, self.kappa, self.retype_after = [], charge_shift, kappa, retype_after
 
+    def am1bcc(self, workdir, frag):
+        self.calls.append(('am1bcc', workdir.name, []))
+        el, xyz = frag['el'], np.asarray(frag['xyz'])
+        z = np.array([p[2] for p, e in zip(xyz, el) if e == 'C'])
+        pucker = float(np.sqrt(np.mean((z - z.mean()) ** 2)))      # charges follow the geometry
+        q = np.array([0.15 if e == 'H' else -0.1 + self.charge_shift + self.kappa * pucker for e in el])
+        hs = [i for i, e in enumerate(el) if e == 'H']
+        caps = sorted(hs, key=lambda i: -np.linalg.norm(xyz[i] - xyz.mean(axis=0)))[:2]  # chain ends
+        q[caps] -= q.sum() / 2                    # the caps take up the excess: fragment neutral
+        n = sum(c[0] == 'am1bcc' for c in self.calls)
+        retype = self.retype_after is not None and n > self.retype_after
+        types = ['ha' if e == 'H' else ('cp' if retype else 'ca') for e in el]
+        F.write_mol2(workdir / 'fragment_bcc.mol2', 'T', 'FRG', el, xyz, types, q, frag['bonds'])
+
     def run(self, command, workdir, log):
         self.calls.append((command[0], workdir.name, list(command)))
-        if command[0] == 'antechamber':
-            atoms, bonds = read_mol2(workdir / 'fragment.mol2')
-            el = [a[0][0] for a in atoms]
-            z = np.array([a[1][2] for a, e in zip(atoms, el) if e == 'C'])
-            pucker = float(np.sqrt(np.mean((z - z.mean()) ** 2)))      # charges follow the geometry
-            q = np.array([0.15 if e == 'H' else -0.1 + self.charge_shift + self.kappa * pucker for e in el])
-            xyz = np.array([a[1] for a in atoms])
-            hs = [i for i, e in enumerate(el) if e == 'H']
-            caps = sorted(hs, key=lambda i: -np.linalg.norm(xyz[i] - xyz.mean(axis=0)))[:2]  # chain ends
-            q[caps] -= q.sum() / 2                    # the caps take up the excess: fragment neutral
-            n = sum(c[0] == 'antechamber' for c in self.calls)
-            retype = self.retype_after is not None and n > self.retype_after
-            types = ['ha' if e == 'H' else ('cp' if retype else 'ca') for e in el]
-            F.write_mol2(workdir / 'fragment_bcc.mol2', 'T', 'FRG', el, [a[1] for a in atoms], types, q, bonds)
+        if False:
+            pass
         elif command[0] == 'parmchk2':
             (workdir / 'fragment.frcmod').write_text('remark\nMASS\n\nBOND\n\nANGLE\n\nDIHE\n\nIMPROPER\n\nNONBON\n')
         elif command[0] == 'tleap':
@@ -88,13 +90,14 @@ class Tools:
 def prepare(tmp_path, monkeypatch, tools=None, **kw):
     bindir = tmp_path / 'bin'
     bindir.mkdir()
-    for prog in ('antechamber', 'parmchk2', 'tleap'):
+    for prog in ('antechamber', 'am1bcc', 'atomtype', 'parmchk2', 'tleap'):
         (bindir / prog).write_text('#!/bin/sh\nexit 1\n')
         (bindir / prog).chmod(0o755)
     monkeypatch.setenv('PATH', f'{bindir}:/usr/bin:/bin')
     tools = tools or Tools()
     out = tmp_path / 'run'
     with patch.object(fp, '_run', side_effect=tools.run), \
+            patch.object(fp, 'am1bcc_charges', side_effect=tools.am1bcc), \
             patch.object(fp, '_export', side_effect=tools.export):
         manifest = fp.prepare_framework(chain_xyz(tmp_path), out, supercell=(1,), cutoff=10., seed=7, **kw)
     return manifest, out, tools
@@ -206,7 +209,7 @@ def test_anneal_relaxes_the_framework_and_recharges_at_the_relaxed_geometry(tmp_
     final = F.read_pdb(out / 'input.pdb')
     z = final.xyz[[i for i, e in enumerate(final.el) if e == 'C'], 2]
     assert np.allclose(np.abs(z - np.median(z)), 0.05, atol=0.006)
-    assert [c[1] for c in tools.calls if c[0] == 'antechamber'][-1] == 'recharge_01'
+    assert [c[1] for c in tools.calls if c[0] == 'am1bcc'][-1] == 'recharge_01'
     r = m['recharge']['passes'][0]
     assert r['pass'] == 1 and r['max_charge_change_e'] > 1e-3 and r['largest_torsion_change_deg'] > 1
     assert m['geometry'].startswith('relaxed') and 'amber/recharge_01/COF.prmtop' in m['files']

@@ -925,6 +925,158 @@ def atom_names(el):
     return out
 
 
+VALENCE = {'H': 1, 'B': 3, 'C': 4, 'N': 3, 'O': 2, 'S': 2, 'F': 1, 'Cl': 1, 'Br': 1, 'I': 1}
+
+
+def bond_codes(el, bonds):
+    """Bond types of a neutral closed-shell molecule from connectivity alone, in
+    antechamber's AC codes: 1, 2, 3, and 7/8 for the single/double bonds of
+    six-membered rings that alternate fully (aromatic). Each atom gets the
+    multiple bonds its valence needs; conjugated atoms get one double bond by a
+    matching that fills rings first. Raises ValueError when no such structure
+    exists (charged or radical fragments)."""
+    n = len(el)
+    nb = [[] for _ in range(n)]
+    for k, (a, b) in enumerate(bonds):
+        nb[a].append((b, k))
+        nb[b].append((a, k))
+    rem = []
+    for i in range(n):
+        if el[i] not in VALENCE:
+            raise ValueError(f'no valence rule for element {el[i]}')
+        d = VALENCE[el[i]] - len(nb[i])
+        if d < 0:
+            raise ValueError(f'atom {i + 1} ({el[i]}) has {len(nb[i])} bonds, more than its valence')
+        rem.append(d)
+    order = [1] * len(bonds)
+
+    def add(k, a, b, m):
+        order[k] += m
+        rem[a] -= m
+        rem[b] -= m
+    def candidates(a):
+        cand = [(b, k) for b, k in nb[a] if rem[b] > 0]
+        if not cand:
+            raise ValueError(f'atom {a + 1} ({el[a]}) cannot get the multiple bond its valence needs')
+        return cand
+    while True:            # forced bonds: an atom with one partner left (nitrile N, carbonyl O) first,
+        progress = False   # then an atom that needs one extra bond to each partner (allene centre)
+        for a in range(n):
+            if rem[a] > 0 and len(cand := candidates(a)) == 1:
+                b, k = cand[0]
+                if rem[b] < rem[a]:
+                    raise ValueError(f'atoms {a + 1} and {b + 1}: no consistent bond order')
+                add(k, a, b, rem[a])
+                progress = True
+        if progress:
+            continue
+        for a in range(n):
+            if rem[a] >= 2 and rem[a] == len(cand := candidates(a)):
+                for b, k in cand:
+                    add(k, a, b, 1)
+                progress = True
+                break
+        if not progress:
+            break
+    if any(r > 1 for r in rem):
+        raise ValueError('unsupported cumulated multiple bonds')
+    need = {i for i in range(n) if rem[i] == 1}
+    mate = {}
+    rings = []
+    def walk(path):
+        a = path[-1]
+        for b, _ in nb[a]:
+            if b == path[0] and len(path) == 6:
+                key = frozenset(path)
+                if key not in seen:
+                    seen.add(key)
+                    rings.append(list(path))
+            elif len(path) < 6 and b not in path and b > path[0]:
+                walk(path + [b])
+    seen = set()
+    for i in range(n):
+        if el[i] != 'H':
+            walk([i])
+    for cyc in rings:                           # rings first: alternate where every atom is free
+        for start in (0, 1):
+            pairs = [(cyc[(start + 2 * j) % 6], cyc[(start + 2 * j + 1) % 6]) for j in range(3)]
+            if all(a in need and b in need and a not in mate and b not in mate for a, b in pairs):
+                for a, b in pairs:
+                    mate[a], mate[b] = b, a
+                break
+
+    def augment(u, visited):
+        for v, _ in nb[u]:
+            if v in need and v not in visited:
+                visited.add(v)
+                if v not in mate or augment(mate[v], visited):
+                    mate[u], mate[v] = v, u
+                    return True
+        return False
+    for u in sorted(need):
+        if u not in mate:
+            augment(u, {u})
+    missing = sorted(i + 1 for i in need if i not in mate)
+    if missing:
+        raise ValueError(f'no Kekule structure: atoms {missing[:6]} have no double bond')
+    index = {frozenset(b): k for k, b in enumerate(bonds)}
+    for a, b in mate.items():
+        if a < b:
+            order[index[frozenset((a, b))]] += 1
+    codes = list(order)
+    for cyc in rings:
+        ks = [index[frozenset((cyc[j], cyc[(j + 1) % 6]))] for j in range(6)]
+        if sum(order[k] == 2 for k in ks) == 3 and all(order[k] in (1, 2) for k in ks):
+            for k in ks:
+                codes[k] = 8 if order[k] == 2 else 7
+    return codes
+
+
+def set_ac_bonds(src, dst, bonds, codes):
+    """Copy an antechamber AC file, replacing its bond types with `codes`
+    (bonds as 0-based atom pairs)."""
+    want = {frozenset((a + 1, b + 1)): c for (a, b), c in zip(bonds, codes)}
+    out, seen = [], 0
+    for line in Path(src).read_text().splitlines():
+        f = line.split()
+        if f and f[0] == 'BOND':
+            key = frozenset((int(f[2]), int(f[3])))
+            if key not in want:
+                raise ValueError(f'{src}: bond {f[2]}-{f[3]} is not in the fragment')
+            line = line[:19] + f'{want[key]:5d}' + line[24:]
+            seen += 1
+        out.append(line)
+    if seen != len(bonds):
+        raise ValueError(f'{src}: {seen} bonds, the fragment has {len(bonds)}')
+    Path(dst).write_text('\n'.join(out) + '\n')
+
+
+def read_ac_atoms(path):
+    """(type, charge) per atom of an antechamber AC file."""
+    out = []
+    for line in Path(path).read_text().splitlines():
+        f = line.split()
+        if f and f[0] == 'ATOM':
+            out.append((f[-1], float(f[-2])))
+    return out
+
+
+def equalize(el, bonds, charges):
+    """Average charges over topologically equivalent atoms of a molecule, as
+    antechamber does after am1bcc."""
+    nb = [[] for _ in el]
+    for a, b in bonds:
+        nb[a].append((b, (0, 0, 0)))
+        nb[b].append((a, (0, 0, 0)))
+    classes = symmetry_classes(el, nb)
+    q = np.asarray(charges, float)
+    out = q.copy()
+    for c in set(classes):
+        idx = [i for i, x in enumerate(classes) if x == c]
+        out[idx] = q[idx].mean()
+    return out
+
+
 def write_mol2(path, title, resname, el, xyz, types, charges, bonds):
     names = atom_names(el)
     with open(path, 'w') as f:

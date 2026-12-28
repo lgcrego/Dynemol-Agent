@@ -2,8 +2,8 @@
 
 The cell in the structure file defines the solid: a layer with a vacuum gap,
 a stacked bulk, or a 3D framework. cell -> orthorhombic supercell ->
-periodicity per axis -> H-capped fragment -> antechamber (AM1-BCC single
-points, GAFF2) -> types and charges by symmetry class -> periodic mol2 -> tleap
+periodicity per axis -> H-capped fragment -> bond types from connectivity ->
+sqm, am1bcc, atomtype (AM1-BCC single points, GAFF2) -> types and charges by symmetry class -> periodic mol2 -> tleap
 -> Dynemol force field (export_dynemol) -> relaxation in Dynemol at 0 K and the
 fixed cell -> AM1-BCC on the fragment cut from the relaxed framework (repeated
 with --recharge N) -> input.pdb and an NVT card.
@@ -96,6 +96,43 @@ def coverage_depth(frag, classes):
     return min(deepest[c] for c in set(classes)) - 1
 
 
+def am1bcc_charges(work, frag):
+    """AM1-BCC charges and GAFF2 types of a capped fragment (fragment.mol2 in
+    `work`) -> fragment_bcc.mol2, without antechamber's bondtype step.
+
+    antechamber always re-perceives bond orders for -c bcc (it overrides -j 0),
+    and its heuristic search can settle on an impossible structure in large
+    cross-conjugated fragments (4pe-1p: a quinoid ring with C=N=C, typed n1).
+    Here the bond types come from connectivity (framework.bond_codes); sqm gives
+    AM1 Mulliken charges at the given geometry; am1bcc (-j 1: BCC atom types
+    only) adds the bond-charge corrections; atomtype gives the GAFF2 types; the
+    charges of equivalent atoms are averaged, as antechamber does. On n3-cof this
+    reproduces antechamber's own result on every atom."""
+    try:
+        codes = F.bond_codes(frag['el'], frag['bonds'])
+    except ValueError as exc:
+        raise AgentError(f'No valid bond-order structure for the capped fragment: {exc}.',
+                         stage='fragment', where=work / 'fragment.mol2',
+                         fix='the fragment must be a neutral closed-shell molecule; '
+                             'check the structure (missing H, charged groups).') from None
+    _run(['antechamber', '-i', 'fragment.mol2', '-fi', 'mol2', '-o', 'fragment.ac', '-fo', 'ac',
+          '-pf', 'y'], work, 'antechamber_ac.log')
+    F.set_ac_bonds(work / 'fragment.ac', work / 'fragment_bonds.ac', frag['bonds'], codes)
+    _run(['antechamber', '-i', 'fragment_bonds.ac', '-fi', 'ac', '-o', 'fragment_mul.ac', '-fo', 'ac',
+          '-c', 'mul', '-nc', '0', '-j', '0', '-pf', 'y', '-ek', SQM_KEYWORDS], work, 'antechamber.log')
+    F.set_ac_bonds(work / 'fragment_mul.ac', work / 'fragment_pre.ac', frag['bonds'], codes)
+    _run(['am1bcc', '-i', 'fragment_pre.ac', '-o', 'fragment_bcc.ac', '-f', 'ac', '-s', '2', '-j', '1'],
+         work, 'am1bcc.log')
+    _run(['atomtype', '-i', 'fragment_bcc.ac', '-o', 'fragment_typed.ac', '-p', 'gaff2'], work, 'atomtype.log')
+    atoms = F.read_ac_atoms(work / 'fragment_typed.ac')
+    if len(atoms) != len(frag['el']):
+        raise AgentError(f'atomtype returned {len(atoms)} atoms for a fragment of {len(frag["el"])}.',
+                         stage='parameterization', where=work / 'fragment_typed.ac')
+    charges = F.equalize(frag['el'], frag['bonds'], [q for _, q in atoms])
+    F.write_mol2(work / 'fragment_bcc.mol2', 'FRAGMENT', 'FRG', frag['el'], frag['xyz'],
+                 [t for t, _ in atoms], charges, frag['bonds'])
+
+
 def fragment_charges(big, nb, classes, amber, *, limit=F.CHARGE_RESIDUAL_LIMIT,
                      max_fragments=F.MAX_FRAGMENTS):
     """Types and charges from fragments, converged on the neutralization residual.
@@ -132,11 +169,8 @@ def fragment_charges(big, nb, classes, amber, *, limit=F.CHARGE_RESIDUAL_LIMIT,
         depth = coverage_depth(frag, classes)
         print(f'    fragment {index}: {len(frag["el"])} atoms '
               f'({" ".join(f"{e}{fc[e]}" for e in sorted(fc))}), {frag["caps"]} H caps; '
-              'antechamber (AM1-BCC) ...', flush=True)
-        _run(['antechamber', '-i', 'fragment.mol2', '-fi', 'mol2', '-o', 'fragment_bcc.mol2',
-              '-fo', 'mol2', '-c', 'bcc', '-nc', '0', '-m', '1', '-at', 'gaff2', '-rn', 'FRG', '-pf', 'y',
-              '-ek', SQM_KEYWORDS],
-             work, 'antechamber.log')
+              'AM1-BCC ...', flush=True)
+        am1bcc_charges(work, frag)
         for s_ in range(shell, depth + 1):
             types, charges, notes, residual = F.transfer(big, nb, classes, frag, work / 'fragment_bcc.mol2',
                                                          cap_shell=s_, return_residual=True)
@@ -194,7 +228,7 @@ def prepare_framework(structure, output, *, supercell=None, residue='COF', tempe
     if recharge:
         from .dynemol import resolve_launcher
         launcher = resolve_launcher(launcher)          # fail before any work, not after the charges
-    for prog in ('antechamber', 'parmchk2', 'tleap'):
+    for prog in ('antechamber', 'am1bcc', 'atomtype', 'parmchk2', 'tleap'):
         if not shutil.which(prog):
             raise AgentError(f'{prog} (AmberTools) is not on PATH.', stage='input',
                              fix='activate the AmberTools environment; see dynemol-agent check-env.')
@@ -368,9 +402,7 @@ def recharge_fragment(work, cell, nb, classes, chosen, types, limit=F.CHARGE_RES
     work.mkdir()
     F.write_mol2(work / 'fragment.mol2', 'FRAGMENT', 'FRG', frag['el'], frag['xyz'], frag['el'],
                  [0.0] * len(frag['el']), frag['bonds'])
-    _run(['antechamber', '-i', 'fragment.mol2', '-fi', 'mol2', '-o', 'fragment_bcc.mol2',
-          '-fo', 'mol2', '-c', 'bcc', '-nc', '0', '-m', '1', '-at', 'gaff2', '-rn', 'FRG', '-pf', 'y',
-          '-ek', SQM_KEYWORDS], work, 'antechamber.log')
+    am1bcc_charges(work, frag)
     new_types, charges, notes, residual = F.transfer(cell, nb, classes, frag, work / 'fragment_bcc.mol2',
                                                      cap_shell=chosen['shell'], return_residual=True)
     changed = sorted({(t0, t1) for t0, t1 in zip(types, new_types) if t0 != t1})

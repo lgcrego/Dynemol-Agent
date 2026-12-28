@@ -10,6 +10,8 @@ PYTHON = [('numpy', 'all'), ('scipy', 'all'), ('matplotlib', 'figures'),
 PROGRAMS = [('packmol', 'packing (Mode 1; Mode 2 without --structure)'),
             ('antechamber', 'Mode 1, prepare-framework (AmberTools)'),
             ('parmchk2', 'Mode 1, prepare-framework (AmberTools)'),
+            ('am1bcc', 'prepare-framework (AmberTools)'),
+            ('atomtype', 'prepare-framework (AmberTools)'),
             ('tleap', 'Mode 1, prepare-framework (AmberTools)')]
 
 
