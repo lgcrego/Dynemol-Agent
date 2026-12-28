@@ -113,7 +113,7 @@ def test_prepare_writes_validated_inputs(tmp_path, monkeypatch):
 
 class Dynemol:
     """Model 0 K annealing: each chunk moves every atom `rate` of the way to a
-    target (the input with carbons lifted alternately by +-lift in z), with
+    target (the pass input with carbons lifted alternately by +-lift in z), with
     E pot = scale * sum |r - target|^2. Writes nuclear_dyn.dat and frames.pdb."""
 
     def __init__(self, lift=0.05, rate=0.9, scale=1.0):
@@ -128,9 +128,9 @@ class Dynemol:
         lines, xyz = self._read(path / 'input.pdb')
         cryst = next(l for l in open(path / 'input.pdb') if l.startswith('CRYST1'))
         box = np.array([float(cryst[6:15]), float(cryst[15:24]), float(cryst[24:33])])
-        if self.target is None:
+        if self.target is None:                   # from the undisplaced structure of the pass
             carbons = [k for k, l in enumerate(lines) if l[76:78].strip() == 'C']
-            self.target = xyz.copy()
+            self.target = self._read(path.parent / 'input.pdb')[1]
             for n, k in enumerate(carbons):
                 self.target[k, 2] += self.lift * (-1) ** n
 
@@ -174,6 +174,11 @@ def test_anneal_relaxes_the_framework_and_recharges_at_the_relaxed_geometry(tmp_
     a = m['annealing'][0]
     assert a['converged'] and len(a['chunks']) >= 2 and a['energy_change_eV_per_atom'] < 0
     assert dyn.runs[:2] == ['chunk_01', 'chunk_02']
+    # the first chunk starts from the structure displaced at random, about 0.02 A per component
+    start, plain = F.read_pdb(out / 'anneal_01' / 'start_01.pdb'), F.read_pdb(out / 'anneal_01' / 'input.pdb')
+    d = start.xyz - plain.xyz
+    assert 0.01 < d.std() < 0.03 and np.allclose(d.mean(axis=0), 0, atol=2e-3)
+    assert 0.025 < a['displacement_rms_A'] < 0.045
     anneal_card = (out / 'anneal_01' / 'card.inpt').read_text()
     assert 'temperature = 0\n' in anneal_card and 'read_velocities = false' in anneal_card
     assert 'read_velocities = true' in (out / 'card.inpt').read_text()

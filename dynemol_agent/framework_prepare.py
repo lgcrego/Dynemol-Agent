@@ -239,8 +239,12 @@ class AnnealSettings:
     """Relaxation of the framework at the fixed cell before the final charges:
     Dynemol NVT with a 0 K Berendsen bath (velocity-scaling friction, atomic
     thermostat), in chunks that each start at rest from the previous end, until
-    the potential energy changes by less than tolerance over a chunk."""
+    the potential energy changes by less than tolerance over a chunk. Each pass
+    starts from the structure displaced at random (Gaussian, displacement_A per
+    component, no net shift): damped dynamics from rest cannot leave a symmetric
+    saddle (a planar layer stays exactly planar), the displaced start can."""
     dt_fs: float = 0.5
+    displacement_A: float = 0.02
     thermostat_ps: float = 0.1
     chunk_ps: float = 2.0
     max_chunks: int = 10
@@ -251,9 +255,10 @@ class AnnealSettings:
 RECHARGE_LIMIT_E = 1e-3     # largest charge change that ends --recharge iterations
 
 
-def anneal(work, cell, nb, types, residue, forcefield, launcher, periodic, settings=AnnealSettings()):
-    """Minimize `cell` in Dynemol (card.inpt and forcefield already in `work`).
-    Returns (relaxed cell, followed from `cell`, and the record)."""
+def anneal(work, cell, nb, types, residue, forcefield, launcher, periodic, settings=AnnealSettings(), seed=None):
+    """Minimize `cell` in Dynemol (card.inpt and forcefield already in `work`),
+    from a randomly displaced start. Returns (relaxed cell, followed from `cell`,
+    and the record)."""
     from .analysis import NUCLEAR, read_series
     from .continuation import read_final_frame
     from .dynemol import prepare_run, run
@@ -266,7 +271,10 @@ def anneal(work, cell, nb, types, residue, forcefield, launcher, periodic, setti
         d = xyz[pairs[:, 1]] - xyz[pairs[:, 0]]
         return np.linalg.norm(d - box * np.round(d / box), axis=1)
     reference = lengths(cell.xyz)
-    current, chunks, previous_end, converged = cell, [], None, False
+    kick = np.random.default_rng(seed).normal(scale=s.displacement_A, size=cell.xyz.shape)
+    kick -= kick.mean(axis=0)
+    current = F.Cell(cell.el, cell.xyz + kick, cell.M)
+    chunks, previous_end, converged = [], None, False
     for k in range(1, s.max_chunks + 1):
         start, path = work / f'start_{k:02d}.pdb', work / f'chunk_{k:02d}'
         write_dynemol_pdb(start, F.fold(current, periodic), types, residue)
@@ -299,7 +307,9 @@ def anneal(work, cell, nb, types, residue, forcefield, launcher, periodic, setti
             converged = True
             break
     first = chunks[0]['potential_start_eV']
-    record = dict(settings=asdict(s), chunks=chunks, converged=converged,
+    record = dict(settings=asdict(s), displacement_seed=seed,
+                  displacement_rms_A=float(np.sqrt(np.mean(np.sum(kick ** 2, axis=1)))),
+                  chunks=chunks, converged=converged,
                   energy_change_eV_per_atom=(chunks[-1]['potential_end_eV'] - first) / cell.n,
                   last_change_eV_per_atom=chunks[-1]['change_eV_per_atom'],
                   temperature_end_K=chunks[-1]['temperature_end_K'])
@@ -434,6 +444,8 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
 
     # ---- relax the framework at the fixed cell, then recharge at the relaxed geometry
     A = anneal_settings or AnnealSettings()
+    if seed is None:
+        seed = int.from_bytes(__import__('os').urandom(4), 'little')
     cell, annealing, recharges, notes_a = big, [], [], []
     for k in range(1, recharge + 1):
         work = root / f'anneal_{k:02d}'
@@ -441,8 +453,10 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
         inp = write_inputs(work, F.fold(cell, periodic), types, residue, prmtop, inpcrd, 0., cutoff, damping,
                            periodic, duration_ps=A.chunk_ps, dt_fs=A.dt_fs, tau_t_ps=A.thermostat_ps)
         print(f'    anneal {k}: Dynemol NVT at 0 K (Berendsen, tau {A.thermostat_ps:g} ps, dt {A.dt_fs:g} fs), '
-              f'chunks of {A.chunk_ps:g} ps ...', flush=True)
-        cell, rec = anneal(work, cell, nb, types, residue, [inp['prm'], inp['psf']], launcher, periodic, A)
+              f'chunks of {A.chunk_ps:g} ps, from a start displaced by {A.displacement_A:g} A (rms per component) ...',
+              flush=True)
+        cell, rec = anneal(work, cell, nb, types, residue, [inp['prm'], inp['psf']], launcher, periodic, A,
+                           seed=(seed + k) % 2**32)
         rec['directory'] = work.name
         annealing.append(rec)
         print(f'    anneal {k}: {len(rec["chunks"])} chunk(s), E pot {1000*rec["energy_change_eV_per_atom"]:+.3f} '
@@ -469,8 +483,6 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
         if rq['max_charge_change_e'] < RECHARGE_LIMIT_E:
             break
     notes_q = notes_q + notes_a
-    if seed is None:
-        seed = int.from_bytes(__import__('os').urandom(4), 'little')
     inputs = write_inputs(root, F.fold(cell, periodic), types, residue, prmtop, inpcrd, temperature, cutoff,
                           damping, periodic, velocities=F.maxwell_boltzmann(big.el, temperature, seed))
     psf, prm, structure_pdb, card, velocities, result = (inputs[k] for k in
