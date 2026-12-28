@@ -317,7 +317,7 @@ def test_converted_cell_is_kept_only_on_failure(tmp_path, monkeypatch):
                    + ''.join(f'{e} {p[0]} {p[1]} {p[2]}\n' for e, p in zip(c.el, c.xyz)))
     out = tmp_path / 'run'
     with pytest.raises(AgentError) as info:
-        prepare_framework(xyz, out, supercell=(1,), cutoff=10.)
+        prepare_framework(xyz, out, supercell=(1,), cutoff=10., recharge=0)
     assert (out / 'framework_cell.pdb').is_file()
     assert 'framework_cell.pdb' in str(info.value)
 
@@ -483,3 +483,30 @@ def test_fragment_grows_when_deeper_shells_on_it_do_not_converge(tmp_path):
     assert len({lv['fragment'] for lv in chosen['levels']}) >= 3
     assert all(a['residual_e_per_atom'] >= b['residual_e_per_atom'] - 1e-12
                for a, b in zip(chosen['levels'], chosen['levels'][1:]))
+
+
+# ------------------------------------------------------------ relaxed geometry
+def test_follow_keeps_the_image_convention_and_fold_wraps():
+    c = F.replicate(polyphenylene(), 6, 1)
+    L = c.M[0, 0]
+    moved = c.xyz + [0.01, 0, 0]
+    moved[0, 0] += L                           # one atom reported in another image
+    f = F.follow(c, moved)
+    assert np.allclose(f.xyz, c.xyz + [0.01, 0, 0])
+    w = F.fold(F.Cell(c.el, c.xyz + [L / 2, 0, 0], c.M), (1, 0, 0))
+    assert (w.xyz[:, 0] >= -L / 2 - 1e-9).all() and (w.xyz[:, 0] < L / 2).all()
+    nb = F.bond_graph(c)
+    frag0, frag1 = F.cut_fragment(c, nb, F.symmetry_classes(c.el, nb)), \
+        F.cut_fragment(f, nb, F.symmetry_classes(c.el, nb))
+    assert frag0['origin'] == frag1['origin'] and np.allclose(frag1['xyz'] - frag0['xyz'], [0.01, 0, 0])
+
+
+def test_torsion_change_sees_a_twist_and_not_a_translation():
+    c = F.replicate(polyphenylene(), 6, 1)
+    nb = F.bond_graph(c)
+    assert F.torsion_change(c, F.Cell(c.el, c.xyz + [0.3, 0.2, 0.1], c.M), nb)[0] < 1e-6
+    twisted = c.xyz.copy()
+    carbons = [i for i, e in enumerate(c.el) if e == 'C']
+    twisted[carbons[1], 2] += 0.3
+    angle, quad = F.torsion_change(c, F.Cell(c.el, twisted, c.M), nb)
+    assert angle > 5 and carbons[1] in quad

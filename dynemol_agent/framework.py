@@ -21,7 +21,7 @@ matrix whose rows are the vectors a, b, c.
 """
 from collections import Counter, defaultdict, deque
 from itertools import product
-from math import radians, cos, sin, sqrt, degrees, acos
+from math import radians, cos, sin, sqrt, degrees, acos, atan2
 import re
 from pathlib import Path
 import numpy as np
@@ -752,6 +752,63 @@ def _assemble(cell, nb, cut, unit, shift, members, chosen, image_of):
     return {'el': el, 'xyz': np.array(xyz), 'origin': origin,
             'capdist': [dist.get(k, 99) for k in range(len(el))],
             'bonds': sorted(bonds), 'caps': len(caps)}
+
+
+def follow(reference, xyz):
+    """`reference` with its atoms moved to `xyz` (a later frame of the same cell),
+    each by the minimum image of its displacement, so that the bond graph and
+    its image shifts stay valid (no folding)."""
+    xyz = np.asarray(xyz, float)
+    if xyz.shape != reference.xyz.shape:
+        raise ValueError(f'{len(xyz)} atoms, the cell has {reference.n}')
+    box = np.diag(reference.M)
+    d = xyz - reference.xyz
+    d -= box * np.round(d / box)
+    return Cell(reference.el, reference.xyz + d, reference.M)
+
+
+def fold(cell, periodic):
+    """Periodic coordinates into [-L/2, L/2); non-periodic ones unchanged."""
+    box = np.diag(cell.M)
+    xyz = cell.xyz.copy()
+    for k in range(3):
+        if periodic[k]:
+            xyz[:, k] -= box[k] * np.floor(xyz[:, k] / box[k] + 0.5)
+    return Cell(cell.el, xyz, cell.M)
+
+
+def _dihedral(p0, p1, p2, p3):
+    b0, b1, b2 = p0 - p1, p2 - p1, p3 - p2
+    b1 = b1 / np.linalg.norm(b1)
+    v, w = b0 - b0 @ b1 * b1, b2 - b2 @ b1 * b1
+    return degrees(atan2(np.cross(b1, v) @ w, v @ w))
+
+
+def torsion_change(a, b, nb):
+    """Largest change of a heavy-atom dihedral i-j-k-l between cells a and b (same
+    atoms, followed positions). Returns (degrees, (i, j, k, l)) or (0, None)."""
+    box = np.diag(a.M)
+    best = (0., None)
+    for j in range(a.n):
+        for k, sk in nb[j]:
+            if j > k or 'H' in (a.el[j], a.el[k]):
+                continue
+            ii = [(i, s) for i, s in nb[j] if i != k and a.el[i] != 'H']
+            ll = [(l, s) for l, s in nb[k] if l != j and a.el[l] != 'H']
+            if not ii or not ll:
+                continue
+            (i, si), (l, sl) = ii[0], ll[0]
+            phi = []
+            for c in (a, b):
+                pj = c.xyz[j]
+                pk = c.xyz[k] + np.array(sk) * box
+                pi = c.xyz[i] + np.array(si) * box
+                pl = pk + (c.xyz[l] + np.array(sl) * box - c.xyz[k])
+                phi.append(_dihedral(pi, pj, pk, pl))
+            d = abs((phi[1] - phi[0] + 180.) % 360. - 180.)
+            if d > best[0]:
+                best = (d, (i, j, k, l))
+    return best
 
 
 KB = 1.380649e-23        # J/K
