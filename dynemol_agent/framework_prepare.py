@@ -35,7 +35,7 @@ SQM_KEYWORDS = "qm_theory='AM1', maxcyc=0, scfconv=1.d-10, ndiis_attempts=700,"
 
 
 def write_framework_card(path, residue, atoms, temperature, cutoff, damping, pbc,
-                         dt_fs=0.2, duration_ps=2.0, tau_t_ps=0.1):
+                         dt_fs=0.2, duration_ps=2.0, tau_t_ps=0.1, read_velocities=True):
     steps = int(round(duration_ps * 1000 / dt_fs))
     Path(path).write_text(f'''DRIVER = MM_Dynamics
 file_type = structure
@@ -56,7 +56,7 @@ thermal_relaxation_time = {tau_t_ps:g}
 cutoff_radius = {card_real(cutoff)}
 damping_Wolf = {card_real(damping)}
 driver_MM = MM_Dynamics
-read_velocities = true
+read_velocities = {'true' if read_velocities else 'false'}
 MM_input_format = GAFF
 MM_log_step = 100
 MM_frame_step = 1000
@@ -221,6 +221,77 @@ def prepare_framework(structure, output, *, supercell=None, residue='COF', tempe
         raise
 
 
+def parameterize(big, nb, classes, bonds, amber):
+    """Fragment charges, GAFF2 types and bonded parameters, with the checks that
+    depend on neither geometry nor charges (ATTN terms, bond-type pairs)."""
+    chosen, levels = fragment_charges(big, nb, classes, amber)
+    _run(['parmchk2', '-i', 'fragment_bcc.mol2', '-f', 'mol2', '-o', 'fragment.frcmod', '-s', '2'],
+         amber, 'parmchk2.log')
+    frcmod = (amber / 'fragment.frcmod').read_text()
+    if 'ATTN' in frcmod.upper():
+        raise AgentError('parmchk2 could not find reliable parameters for some terms (marked ATTN).',
+                         stage='parameterization', where=amber / 'fragment.frcmod',
+                         details=[l.strip() for l in frcmod.splitlines() if 'ATTN' in l.upper()][:5])
+    mismatches = F.type_pair_check(classes, chosen['types'], bonds, chosen['frag'], amber / 'fragment_bcc.mol2',
+                                   cap_shell=chosen['shell'])
+    if mismatches:
+        raise AgentError('Bond types in the cell do not match the fragment: the per-class types would give '
+                         'some bonds parameters of the wrong bond order (GAFF2 ce/cf, cc/cd, ne/nf, nc/nd).',
+                         stage='parameterization', where=amber / 'fragment_bcc.mol2', details=mismatches[:5],
+                         fix='this framework needs per-atom paired types; see the known issues.')
+    return dict(chosen=chosen, levels=levels, types=chosen['types'], charges=chosen['charges'],
+                notes=chosen['notes'], frcmod=frcmod)
+
+
+def build_topology(work, cell, classes, types, charges, bonds, residue, frcmod):
+    """periodic.mol2 -> tleap -> prmtop/inpcrd in `work`, and the bond-length check
+    at this geometry. `frcmod` is relative to `work`; the bonded parameters never change."""
+    side = np.diag(cell.M)
+    F.write_mol2(work / 'periodic.mol2', 'PERIODIC', residue, cell.el, cell.xyz, types, charges, bonds)
+    (work / 'tleap.in').write_text(F.leap_input('periodic.mol2', frcmod, side,
+                                                f'{residue}.prmtop', f'{residue}.inpcrd', residue))
+    _run(['tleap', '-f', 'tleap.in'], work, 'tleap.log')
+    log = (work / 'tleap.log').read_text()
+    match = re.search(r'Errors\s*=\s*(\d+)\s*;\s*Warnings\s*=\s*(\d+)', log)
+    prmtop, inpcrd = work / f'{residue}.prmtop', work / f'{residue}.inpcrd'
+    if not match or int(match.group(1)) or not prmtop.is_file():
+        raise AgentError('LEaP reported errors while building the periodic topology.', stage='topology',
+                         where=work / 'tleap.log',
+                         details=[l.strip() for l in log.splitlines() if 'error' in l.lower()][:5])
+    rows, warnings = F.bond_length_check(prmtop, cell, classes)
+    return dict(prmtop=prmtop, inpcrd=inpcrd, tleap_warnings=int(match.group(2)),
+                bond_rows=rows, bond_warnings=warnings)
+
+
+def _export(prmtop, inpcrd, out):
+    from .dynemol_ff import export_dynemol          # needs parmed
+    return export_dynemol(prmtop, inpcrd, out)
+
+
+def write_inputs(work, cell, types, residue, prmtop, inpcrd, temperature, cutoff, damping, periodic, *,
+                 velocities=None, duration_ps=2.0, dt_fs=0.2):
+    """Dynemol force field, input.pdb and card.inpt in `work` (plus velocity_MM.inpt
+    when velocities are given), validated as a framework run."""
+    from .card_validation import validate_card
+    try:
+        psf, prm, _template = _export(prmtop, inpcrd, work / 'forcefield')
+    except (ValueError, NotImplementedError) as exc:
+        raise exc if isinstance(exc, AgentError) else AgentError(
+            str(exc), stage='forcefield_export', where=prmtop) from None
+    pdb, card = work / 'input.pdb', work / 'card.inpt'
+    write_dynemol_pdb(pdb, cell, types, residue)
+    write_framework_card(card, residue, cell.n, temperature, cutoff, damping, periodic,
+                         dt_fs=dt_fs, duration_ps=duration_ps, read_velocities=velocities is not None)
+    vel = None
+    if velocities is not None:
+        vel = work / 'velocity_MM.inpt'
+        write_velocities(vel, velocities)
+    result = validate_card(card, pdb, vel, system_kind='framework')
+    if not result.ok:
+        raise AgentError('Card validation failed.', stage='card', where=card, details=result.errors)
+    return dict(psf=psf, prm=prm, pdb=pdb, card=card, velocities=vel, validation=result)
+
+
 def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure, residue,
              temperature, periodic, seed):
     side = np.diag(big.M)
@@ -230,64 +301,28 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
     bonds = F.periodic_bonds(nb)
     crossing = sum(1 for i in range(big.n) for j, s in nb[i] if i < j and any(s))
 
-    # ---- fragment and charges
+    # ---- fragment, types, charges and bonded parameters (once)
     root.mkdir(parents=True)
     amber = root / 'amber'
     amber.mkdir()
-    chosen, levels = fragment_charges(big, nb, classes, amber)
-    frag, types, charges, notes_q = chosen['frag'], chosen['types'], chosen['charges'], chosen['notes']
+    par = parameterize(big, nb, classes, bonds, amber)
+    chosen, frag, types, charges, notes_q = (par['chosen'], par['chosen']['frag'], par['types'],
+                                             par['charges'], par['notes'])
     fc = Counter(frag['el'])
 
-    # ---- AmberTools on the chosen fragment
-    _run(['parmchk2', '-i', 'fragment_bcc.mol2', '-f', 'mol2', '-o', 'fragment.frcmod', '-s', '2'],
-         amber, 'parmchk2.log')
-    frcmod = (amber / 'fragment.frcmod').read_text()
-    if 'ATTN' in frcmod.upper():
-        raise AgentError('parmchk2 could not find reliable parameters for some terms (marked ATTN).',
-                         stage='parameterization', where=amber / 'fragment.frcmod',
-                         details=[l.strip() for l in frcmod.splitlines() if 'ATTN' in l.upper()][:5])
-    mismatches = F.type_pair_check(classes, types, bonds, frag, amber / 'fragment_bcc.mol2',
-                                   cap_shell=chosen['shell'])
-    if mismatches:
-        raise AgentError('Bond types in the cell do not match the fragment: the per-class types would give '
-                         'some bonds parameters of the wrong bond order (GAFF2 ce/cf, cc/cd, ne/nf, nc/nd).',
-                         stage='parameterization', where=amber / 'fragment_bcc.mol2', details=mismatches[:5],
-                         fix='this framework needs per-atom paired types; see the known issues.')
-    F.write_mol2(amber / 'periodic.mol2', 'PERIODIC', residue, big.el, big.xyz, types, charges, bonds)
-    (amber / 'tleap.in').write_text(F.leap_input('periodic.mol2', 'fragment.frcmod', side,
-                                                 f'{residue}.prmtop', f'{residue}.inpcrd', residue))
-    _run(['tleap', '-f', 'tleap.in'], amber, 'tleap.log')
-    log = (amber / 'tleap.log').read_text()
-    match = re.search(r'Errors\s*=\s*(\d+)\s*;\s*Warnings\s*=\s*(\d+)', log)
-    prmtop, inpcrd = amber / f'{residue}.prmtop', amber / f'{residue}.inpcrd'
-    if not match or int(match.group(1)) or not prmtop.is_file():
-        raise AgentError('LEaP reported errors while building the periodic topology.', stage='topology',
-                         where=amber / 'tleap.log',
-                         details=[l.strip() for l in log.splitlines() if 'error' in l.lower()][:5])
-
-    bond_rows, bond_warnings = F.bond_length_check(prmtop, big, classes)
+    # ---- periodic topology and Dynemol inputs
+    top = build_topology(amber, big, classes, types, charges, bonds, residue, 'fragment.frcmod')
+    prmtop, inpcrd, bond_rows, bond_warnings = top['prmtop'], top['inpcrd'], top['bond_rows'], top['bond_warnings']
     used = F.read_prmtop(prmtop)['terms']        # report only estimated terms the cell uses
+    frcmod = par['frcmod']
     penalties = [p for p in F.frcmod_penalties(frcmod) if F.term_used(p['term'], p['section'], used)]
-
-    # ---- Dynemol force field and inputs
-    from .dynemol_ff import export_dynemol
-    try:
-        psf, prm, _template = export_dynemol(prmtop, inpcrd, root / 'forcefield')
-    except (ValueError, NotImplementedError) as exc:
-        raise exc if isinstance(exc, AgentError) else AgentError(
-            str(exc), stage='forcefield_export', where=prmtop) from None
-    structure_pdb = root / 'input.pdb'
-    write_dynemol_pdb(structure_pdb, big, types, residue)
-    card = root / 'card.inpt'
-    write_framework_card(card, residue, big.n, temperature, cutoff, damping, periodic)
     if seed is None:
         seed = int.from_bytes(__import__('os').urandom(4), 'little')
-    velocities = root / 'velocity_MM.inpt'
-    write_velocities(velocities, F.maxwell_boltzmann(big.el, temperature, seed))
-    from .card_validation import validate_card
-    result = validate_card(card, structure_pdb, velocities, system_kind='framework')
-    if not result.ok:
-        raise AgentError('Card validation failed.', stage='card', where=card, details=result.errors)
+    inputs = write_inputs(root, big, types, residue, prmtop, inpcrd, temperature, cutoff, damping, periodic,
+                          velocities=F.maxwell_boltzmann(big.el, temperature, seed))
+    psf, prm, structure_pdb, card, velocities, result = (inputs[k] for k in
+                                                         ('psf', 'prm', 'pdb', 'card', 'velocities', 'validation'))
+    match = top['tleap_warnings']
 
     mass = sum(MASS[e] for e in big.el)
     per = [side[k] for k in range(3) if periodic[k]]
@@ -313,7 +348,7 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
         checks=dict(type_pairs='pass', bond_lengths=bond_rows, bond_length_warnings=bond_warnings,
                     bond_length_limit_A=F.BOND_LENGTH_WARNING_A, parmchk2_penalties=penalties,
                     penalty_threshold=F.PENALTY_REPORT),
-        tleap_warning_count=int(match.group(2)), card_warnings=list(result.warnings),
+        tleap_warning_count=match, card_warnings=list(result.warnings),
         temperature_K=temperature, ensemble='NVT', cutoff_radius_A=cutoff,
         damping_wolf_per_A=damping, electrostatics_choice=notes_e, forcefield_files=['input.prm', psf.name],
         files={str(p.relative_to(root)): checksum(p) for p in
