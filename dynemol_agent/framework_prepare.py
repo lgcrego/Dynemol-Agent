@@ -2,11 +2,14 @@
 
 The cell in the structure file defines the solid: a layer with a vacuum gap,
 a stacked bulk, or a 3D framework. cell -> orthorhombic supercell ->
-periodicity per axis -> H-capped fragment -> antechamber (AM1-BCC,
-GAFF2) -> types and charges by symmetry class -> periodic mol2 -> tleap ->
-Dynemol force field (export_dynemol) -> input.pdb and an NVT card.
+periodicity per axis -> H-capped fragment -> antechamber (AM1-BCC single
+points, GAFF2) -> types and charges by symmetry class -> periodic mol2 -> tleap
+-> Dynemol force field (export_dynemol) -> relaxation in Dynemol at 0 K and the
+fixed cell -> AM1-BCC on the fragment cut from the relaxed framework (repeated
+with --recharge N) -> input.pdb and an NVT card.
 """
 from collections import Counter
+from dataclasses import asdict, dataclass
 import json
 import math
 from pathlib import Path
@@ -138,7 +141,8 @@ def fragment_charges(big, nb, classes, amber, *, limit=F.CHARGE_RESIDUAL_LIMIT,
             types, charges, notes, residual = F.transfer(big, nb, classes, frag, work / 'fragment_bcc.mol2',
                                                          cap_shell=s_, return_residual=True)
             per_atom = residual / big.n
-            level = dict(shell=s_, fragment=work.name, fragment_atoms=len(frag['el']), residual_e=residual,
+            level = dict(shell=s_, cut_shell=shell, fragment=work.name, fragment_atoms=len(frag['el']),
+                         residual_e=residual,
                          residual_e_per_atom=per_atom, converged=abs(per_atom) <= limit)
             levels.append(dict(level, frag=frag, work=work, types=types, charges=charges, notes=notes))
             print(f'    charges, shell > {s_}: residual {per_atom:+.5f} e/atom'
@@ -159,8 +163,9 @@ def fragment_charges(big, nb, classes, amber, *, limit=F.CHARGE_RESIDUAL_LIMIT,
         shutil.copy2(chosen['work'] / name, amber / name)
     (amber / 'fragment.json').write_text(json.dumps(
         {'origin': chosen['frag']['origin'], 'capdist': chosen['frag']['capdist'],
-         'cap_shell': chosen['shell'], 'directory': chosen['work'].name}) + '\n')
-    chosen['levels'] = [{k: lv[k] for k in ('shell', 'fragment', 'fragment_atoms', 'residual_e',
+         'cap_shell': chosen['shell'], 'cut_shell': chosen['cut_shell'],
+         'directory': chosen['work'].name}) + '\n')
+    chosen['levels'] = [{k: lv[k] for k in ('shell', 'cut_shell', 'fragment', 'fragment_atoms', 'residual_e',
                                             'residual_e_per_atom', 'converged')} for lv in levels]
     chosen['limit'] = limit
     return chosen, levels
@@ -171,7 +176,9 @@ def write_velocities(path, velocities):
 
 
 def prepare_framework(structure, output, *, supercell=None, residue='COF', temperature=300.,
-                      cutoff=None, damping=None, seed=None):
+                      cutoff=None, damping=None, seed=None, recharge=1, launcher=None,
+                      anneal_settings=None):
+    """recharge: relax-and-recharge passes (0: charges at the input geometry, no Dynemol run)."""
     root = Path(output).resolve()
     if root.exists():
         raise AgentError('The output directory already exists; preparation never overwrites a run.',
@@ -182,6 +189,11 @@ def prepare_framework(structure, output, *, supercell=None, residue='COF', tempe
                          fix='use three uppercase letters or digits, starting with a letter.')
     if not (math.isfinite(temperature) and temperature > 0):
         raise AgentError(f'--temperature must be positive (got {temperature}).', stage='input')
+    if not isinstance(recharge, int) or isinstance(recharge, bool) or recharge < 0:
+        raise AgentError(f'--recharge must be a nonnegative integer (got {recharge}).', stage='input')
+    if recharge:
+        from .dynemol import resolve_launcher
+        launcher = resolve_launcher(launcher)          # fail before any work, not after the charges
     for prog in ('antechamber', 'parmchk2', 'tleap'):
         if not shutil.which(prog):
             raise AgentError(f'{prog} (AmberTools) is not on PATH.', stage='input',
@@ -212,13 +224,115 @@ def prepare_framework(structure, output, *, supercell=None, residue='COF', tempe
         raise AgentError(f'{big.n} atoms overflow the PDB serial field.', stage='box')
     try:
         return _prepare(root, source, big, notes + notes_p, reps, cutoff, damping, notes_e,
-                        structure, residue, temperature, periodic, seed)
+                        structure, residue, temperature, periodic, seed, recharge, launcher,
+                        anneal_settings or AnnealSettings())
     except AgentError as exc:
         # keep the converted cell for inspection when preparation fails
         root.mkdir(parents=True, exist_ok=True)
         F.write_pdb(root / 'framework_cell.pdb', big, residue)
         exc.details = exc.details + (f'converted cell (before typing): {root / "framework_cell.pdb"}',)
         raise
+
+
+@dataclass(frozen=True)
+class AnnealSettings:
+    """Relaxation of the framework at the fixed cell before the final charges:
+    Dynemol NVT with a 0 K Berendsen bath (velocity-scaling friction, atomic
+    thermostat), in chunks that each start at rest from the previous end, until
+    the potential energy changes by less than tolerance over a chunk."""
+    dt_fs: float = 0.5
+    thermostat_ps: float = 0.1
+    chunk_ps: float = 2.0
+    max_chunks: int = 10
+    tolerance_eV_per_atom: float = 1e-5          # 0.01 meV/atom per chunk
+    bond_stretch: float = 1.5
+
+
+RECHARGE_LIMIT_E = 1e-3     # largest charge change that ends --recharge iterations
+
+
+def anneal(work, cell, nb, types, residue, forcefield, launcher, periodic, settings=AnnealSettings()):
+    """Minimize `cell` in Dynemol (card.inpt and forcefield already in `work`).
+    Returns (relaxed cell, followed from `cell`, and the record)."""
+    from .analysis import NUCLEAR, read_series
+    from .continuation import read_final_frame
+    from .dynemol import prepare_run, run
+    from .run_validation import check_run
+    s = settings
+    pairs = np.array(F.periodic_bonds(nb))
+    box = np.diag(cell.M)
+
+    def lengths(xyz):
+        d = xyz[pairs[:, 1]] - xyz[pairs[:, 0]]
+        return np.linalg.norm(d - box * np.round(d / box), axis=1)
+    reference = lengths(cell.xyz)
+    current, chunks, previous_end, converged = cell, [], None, False
+    for k in range(1, s.max_chunks + 1):
+        start, path = work / f'start_{k:02d}.pdb', work / f'chunk_{k:02d}'
+        write_dynemol_pdb(start, F.fold(current, periodic), types, residue)
+        try:
+            prepare_run(path, start, forcefield, work / 'card.inpt', system_kind='framework')
+        except (OSError, ValueError) as exc:
+            raise AgentError('The annealing run could not be prepared.', stage='anneal', where=path,
+                             details=[str(exc)]) from None
+        run(path, launcher=launcher)
+        checked = check_run(path)
+        if not checked.ok:
+            raise AgentError('The annealing run did not finish or does not validate.', stage='anneal',
+                             where=path, details=list(checked.errors)[:5])
+        series = read_series(path / 'ancillary.trunk' / 'nuclear_dyn.dat', NUCLEAR, s.dt_fs)
+        frame = read_final_frame(path / 'frames.pdb')
+        xyz = np.array([[float(a[30:38]), float(a[38:46]), float(a[46:54])] for a in frame.atoms])
+        current = F.follow(current, xyz)
+        stretch = float(np.max(lengths(current.xyz) / reference))
+        if stretch > s.bond_stretch:
+            raise AgentError(f'Annealing: a bond reached {stretch:.2f} x its input length; '
+                             'the framework topology broke.', stage='anneal', where=path,
+                             fix='inspect frames.pdb; check the force field and the starting structure.')
+        e0, e1 = float(series['potential_eV'][0]), float(series['potential_eV'][-1])
+        change = (e1 - (e0 if previous_end is None else previous_end)) / cell.n
+        chunks.append(dict(chunk=path.name, steps=int(series['step'][-1]), potential_start_eV=e0,
+                           potential_end_eV=e1, change_eV_per_atom=change,
+                           temperature_end_K=float(series['temperature_K'][-1]), max_bond_stretch=stretch))
+        previous_end = e1
+        if k > 1 and abs(change) < s.tolerance_eV_per_atom:
+            converged = True
+            break
+    first = chunks[0]['potential_start_eV']
+    record = dict(settings=asdict(s), chunks=chunks, converged=converged,
+                  energy_change_eV_per_atom=(chunks[-1]['potential_end_eV'] - first) / cell.n,
+                  last_change_eV_per_atom=chunks[-1]['change_eV_per_atom'],
+                  temperature_end_K=chunks[-1]['temperature_end_K'])
+    return current, record
+
+
+def recharge_fragment(work, cell, nb, classes, chosen, types, limit=F.CHARGE_RESIDUAL_LIMIT):
+    """AM1-BCC single point on the chosen fragment cut again from `cell` (same
+    atoms, caps placed again); types must not change. Returns (charges, notes, record)."""
+    frag = F.cut_fragment(cell, nb, classes, cap_shell=chosen['cut_shell'])
+    if frag['origin'] != chosen['frag']['origin']:
+        raise AgentError('The fragment cut from the relaxed framework differs from the first one.',
+                         stage='recharge', where=work)
+    work.mkdir()
+    F.write_mol2(work / 'fragment.mol2', 'FRAGMENT', 'FRG', frag['el'], frag['xyz'], frag['el'],
+                 [0.0] * len(frag['el']), frag['bonds'])
+    _run(['antechamber', '-i', 'fragment.mol2', '-fi', 'mol2', '-o', 'fragment_bcc.mol2',
+          '-fo', 'mol2', '-c', 'bcc', '-nc', '0', '-m', '1', '-at', 'gaff2', '-rn', 'FRG', '-pf', 'y',
+          '-ek', SQM_KEYWORDS], work, 'antechamber.log')
+    new_types, charges, notes, residual = F.transfer(cell, nb, classes, frag, work / 'fragment_bcc.mol2',
+                                                     cap_shell=chosen['shell'], return_residual=True)
+    changed = sorted({(t0, t1) for t0, t1 in zip(types, new_types) if t0 != t1})
+    if changed:
+        raise AgentError('GAFF2 types changed after relaxing the framework: '
+                         + ', '.join(f'{a} -> {b}' for a, b in changed[:5]),
+                         stage='recharge', where=work / 'fragment_bcc.mol2',
+                         fix='the relaxed geometry changed the bond-order perception; '
+                             'inspect it, or prepare with --recharge 0.')
+    per_atom = residual / cell.n
+    if abs(per_atom) > limit:
+        notes = notes + [f'WARNING: residual {per_atom:+.5f} e/atom after relaxing, above the {limit:g} limit']
+    return charges, notes, dict(directory=str(work.relative_to(work.parent.parent)), residual_e=residual,
+                                residual_e_per_atom=per_atom)
 
 
 def parameterize(big, nb, classes, bonds, amber):
@@ -269,7 +383,7 @@ def _export(prmtop, inpcrd, out):
 
 
 def write_inputs(work, cell, types, residue, prmtop, inpcrd, temperature, cutoff, damping, periodic, *,
-                 velocities=None, duration_ps=2.0, dt_fs=0.2):
+                 velocities=None, duration_ps=2.0, dt_fs=0.2, tau_t_ps=0.1):
     """Dynemol force field, input.pdb and card.inpt in `work` (plus velocity_MM.inpt
     when velocities are given), validated as a framework run."""
     from .card_validation import validate_card
@@ -281,7 +395,8 @@ def write_inputs(work, cell, types, residue, prmtop, inpcrd, temperature, cutoff
     pdb, card = work / 'input.pdb', work / 'card.inpt'
     write_dynemol_pdb(pdb, cell, types, residue)
     write_framework_card(card, residue, cell.n, temperature, cutoff, damping, periodic,
-                         dt_fs=dt_fs, duration_ps=duration_ps, read_velocities=velocities is not None)
+                         dt_fs=dt_fs, duration_ps=duration_ps, tau_t_ps=tau_t_ps,
+                         read_velocities=velocities is not None)
     vel = None
     if velocities is not None:
         vel = work / 'velocity_MM.inpt'
@@ -293,7 +408,7 @@ def write_inputs(work, cell, types, residue, prmtop, inpcrd, temperature, cutoff
 
 
 def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure, residue,
-             temperature, periodic, seed):
+             temperature, periodic, seed, recharge=0, launcher=None, anneal_settings=None):
     side = np.diag(big.M)
     nb = F.bond_graph(big)
     F.check_valence(big, nb)
@@ -316,10 +431,48 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
     used = F.read_prmtop(prmtop)['terms']        # report only estimated terms the cell uses
     frcmod = par['frcmod']
     penalties = [p for p in F.frcmod_penalties(frcmod) if F.term_used(p['term'], p['section'], used)]
+
+    # ---- relax the framework at the fixed cell, then recharge at the relaxed geometry
+    A = anneal_settings or AnnealSettings()
+    cell, annealing, recharges, notes_a = big, [], [], []
+    for k in range(1, recharge + 1):
+        work = root / f'anneal_{k:02d}'
+        work.mkdir()
+        inp = write_inputs(work, F.fold(cell, periodic), types, residue, prmtop, inpcrd, 0., cutoff, damping,
+                           periodic, duration_ps=A.chunk_ps, dt_fs=A.dt_fs, tau_t_ps=A.thermostat_ps)
+        print(f'    anneal {k}: Dynemol NVT at 0 K (Berendsen, tau {A.thermostat_ps:g} ps, dt {A.dt_fs:g} fs), '
+              f'chunks of {A.chunk_ps:g} ps ...', flush=True)
+        cell, rec = anneal(work, cell, nb, types, residue, [inp['prm'], inp['psf']], launcher, periodic, A)
+        rec['directory'] = work.name
+        annealing.append(rec)
+        print(f'    anneal {k}: {len(rec["chunks"])} chunk(s), E pot {1000*rec["energy_change_eV_per_atom"]:+.3f} '
+              f'meV/atom, last chunk {1000*rec["last_change_eV_per_atom"]:+.4f} meV/atom'
+              + ('' if rec['converged'] else f'  WARNING: not converged within {A.max_chunks} chunks'),
+              flush=True)
+        if not rec['converged']:
+            notes_a.append(f'WARNING: annealing pass {k} stopped at {A.max_chunks} chunks; last chunk '
+                                 f'{1000*rec["last_change_eV_per_atom"]:+.4f} meV/atom')
+        new, notes_new, rq = recharge_fragment(amber / f'recharge_{k:02d}', cell, nb, classes, chosen, types)
+        top = build_topology(amber / f'recharge_{k:02d}', cell, classes, types, new, bonds, residue,
+                             '../fragment.frcmod')
+        prmtop, inpcrd, bond_rows, bond_warnings = top['prmtop'], top['inpcrd'], top['bond_rows'], top['bond_warnings']
+        dq = np.abs(new - charges)
+        angle, quad = F.torsion_change(big, cell, nb)
+        rq.update(pass_=k, max_charge_change_e=float(dq.max()), rms_charge_change_e=float(np.sqrt(np.mean(dq**2))),
+                  largest_torsion_change_deg=angle, torsion_atoms=list(quad) if quad else None)
+        rq['pass'] = rq.pop('pass_')
+        recharges.append(rq)
+        charges, notes_q = new, notes_new
+        print(f'    recharge {k}: residual {rq["residual_e_per_atom"]:+.5f} e/atom; charge change max '
+              f'{rq["max_charge_change_e"]:.4f} e, rms {rq["rms_charge_change_e"]:.4f} e; largest torsion '
+              f'change from the input {angle:.1f} deg', flush=True)
+        if rq['max_charge_change_e'] < RECHARGE_LIMIT_E:
+            break
+    notes_q = notes_q + notes_a
     if seed is None:
         seed = int.from_bytes(__import__('os').urandom(4), 'little')
-    inputs = write_inputs(root, big, types, residue, prmtop, inpcrd, temperature, cutoff, damping, periodic,
-                          velocities=F.maxwell_boltzmann(big.el, temperature, seed))
+    inputs = write_inputs(root, F.fold(cell, periodic), types, residue, prmtop, inpcrd, temperature, cutoff,
+                          damping, periodic, velocities=F.maxwell_boltzmann(big.el, temperature, seed))
     psf, prm, structure_pdb, card, velocities, result = (inputs[k] for k in
                                                          ('psf', 'prm', 'pdb', 'card', 'velocities', 'validation'))
     match = top['tleap_warnings']
@@ -344,6 +497,8 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
         fragment=dict(atoms=len(frag['el']), caps=frag['caps'], cap_shell=chosen['shell'],
                       elements=dict(fc), directory=chosen['work'].name),
         charge_convergence=dict(limit_e_per_atom=chosen['limit'], levels=chosen['levels']),
+        geometry='relaxed in Dynemol at the fixed cell (anneal)' if recharges else 'input',
+        annealing=annealing, recharge=dict(passes_requested=recharge, limit_e=RECHARGE_LIMIT_E, passes=recharges),
         charge_transfer=notes_q, net_charge=float(np.sum(charges)),
         checks=dict(type_pairs='pass', bond_lengths=bond_rows, bond_length_warnings=bond_warnings,
                     bond_length_limit_A=F.BOND_LENGTH_WARNING_A, parmchk2_penalties=penalties,
@@ -352,8 +507,8 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
         temperature_K=temperature, ensemble='NVT', cutoff_radius_A=cutoff,
         damping_wolf_per_A=damping, electrostatics_choice=notes_e, forcefield_files=['input.prm', psf.name],
         files={str(p.relative_to(root)): checksum(p) for p in
-               (structure_pdb, card, velocities, psf, prm, prmtop, inpcrd, amber / 'fragment_bcc.mol2',
-                amber / 'fragment.frcmod', amber / 'periodic.mol2', amber / 'tleap.in')})
+               (structure_pdb, card, velocities, psf, prm, prmtop, inpcrd, prmtop.parent / 'fragment_bcc.mol2',
+                amber / 'fragment.frcmod', prmtop.parent / 'periodic.mol2', prmtop.parent / 'tleap.in')})
     (root / 'preparation.json').write_text(json.dumps(manifest, indent=2) + '\n')
     for label, value in [
             ('cell', f'{source.n} atoms, a {L0[0]:.3f} b {L0[1]:.3f} c {L0[2]:.3f} A, '
@@ -366,7 +521,7 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
             ('charges', notes_q[0]),
             *[('', n) for n in notes_q[1:]],
             ('bond types', 'every cell bond type pair occurs in the fragment interior'),
-            ('bond lengths', f'GAFF2 r0 vs reference: largest |r0 - r| '
+            ('bond lengths', f'GAFF2 r0 vs {"relaxed" if recharges else "reference"}: largest |r0 - r| '
                              f'{max(abs(r["r0_minus_reference_A"]) for r in bond_rows):.3f} A '
                              f'({len(bond_warnings)} above {F.BOND_LENGTH_WARNING_A:g} A)'),
             *[('', 'WARNING: ' + w) for w in bond_warnings],

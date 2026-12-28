@@ -754,6 +754,12 @@ def main():
                    help='replication of the orthorhombic cell, one number per periodic axis '
                         '(default: fewest atoms for a 10-12 A cutoff)')
     f.add_argument('--seed', type=int, help='random seed for the Maxwell-Boltzmann velocities')
+    f.add_argument('--recharge', type=int, default=1, metavar='N',
+                   help='relax-and-recharge passes: Dynemol 0 K annealing at the fixed cell, then AM1-BCC at the '
+                        'relaxed geometry; stops early when no charge changes by 0.001 e (default 1; 0: charges '
+                        'at the input geometry, no Dynemol run)')
+    f.add_argument('--launcher', default=None,
+                   help='Dynemol launcher script for the annealing (default: $DYNEMOL_AGENT_LAUNCHER)')
     f.add_argument('--residue', default='COF')
     f.add_argument('--temperature', type=float, default=300.)
     f.add_argument('--cutoff', type=float,
@@ -902,7 +908,7 @@ def _dispatch(parser, a):
         from .framework_prepare import prepare_framework
         prepare_framework(a.structure, a.output, supercell=a.supercell, seed=a.seed,
                           residue=a.residue, temperature=a.temperature, cutoff=a.cutoff,
-                          damping=a.damping_wolf)
+                          damping=a.damping_wolf, recharge=a.recharge, launcher=a.launcher)
         return
     if a.phase == 'check-env':
         from .check_env import check_environment

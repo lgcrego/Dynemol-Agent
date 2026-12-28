@@ -37,21 +37,29 @@ def read_mol2(path):
 class Tools:
     """Model antechamber, parmchk2, tleap and export_dynemol.
 
-    antechamber: C -0.1 + charge_shift, H 0.15, shifted uniformly to a neutral fragment;
+    antechamber: C -0.1 + charge_shift + kappa * (rms carbon z about its mean), H 0.15,
+    the two caps (chain ends) take up the excess; from call retype_after + 1 on, carbons are typed cp;
     tleap: a prmtop whose r0 is each bond's length in periodic.mol2.
     """
 
-    def __init__(self, charge_shift=0.):
-        self.calls, self.charge_shift = [], charge_shift
+    def __init__(self, charge_shift=0., kappa=2.0, retype_after=None):
+        self.calls, self.charge_shift, self.kappa, self.retype_after = [], charge_shift, kappa, retype_after
 
     def run(self, command, workdir, log):
         self.calls.append((command[0], workdir.name, list(command)))
         if command[0] == 'antechamber':
             atoms, bonds = read_mol2(workdir / 'fragment.mol2')
             el = [a[0][0] for a in atoms]
-            q = np.array([0.15 if e == 'H' else -0.1 + self.charge_shift for e in el])
-            q -= q.sum() / len(q)
-            types = ['ha' if e == 'H' else 'ca' for e in el]
+            z = np.array([a[1][2] for a, e in zip(atoms, el) if e == 'C'])
+            pucker = float(np.sqrt(np.mean((z - z.mean()) ** 2)))      # charges follow the geometry
+            q = np.array([0.15 if e == 'H' else -0.1 + self.charge_shift + self.kappa * pucker for e in el])
+            xyz = np.array([a[1] for a in atoms])
+            hs = [i for i, e in enumerate(el) if e == 'H']
+            caps = sorted(hs, key=lambda i: -np.linalg.norm(xyz[i] - xyz.mean(axis=0)))[:2]  # chain ends
+            q[caps] -= q.sum() / 2                    # the caps take up the excess: fragment neutral
+            n = sum(c[0] == 'antechamber' for c in self.calls)
+            retype = self.retype_after is not None and n > self.retype_after
+            types = ['ha' if e == 'H' else ('cp' if retype else 'ca') for e in el]
             F.write_mol2(workdir / 'fragment_bcc.mol2', 'T', 'FRG', el, [a[1] for a in atoms], types, q, bonds)
         elif command[0] == 'parmchk2':
             (workdir / 'fragment.frcmod').write_text('remark\nMASS\n\nBOND\n\nANGLE\n\nDIHE\n\nIMPROPER\n\nNONBON\n')
@@ -93,7 +101,7 @@ def prepare(tmp_path, monkeypatch, tools=None, **kw):
 
 
 def test_prepare_writes_validated_inputs(tmp_path, monkeypatch):
-    m, out, tools = prepare(tmp_path, monkeypatch)
+    m, out, tools = prepare(tmp_path, monkeypatch, recharge=0)
     assert m['kind'] == 'framework' and m['checks']['type_pairs'] == 'pass'
     assert m['checks']['bond_length_warnings'] == []
     for name in ('input.pdb', 'card.inpt', 'velocity_MM.inpt', 'forcefield/input.prm', 'preparation.json'):
@@ -101,3 +109,114 @@ def test_prepare_writes_validated_inputs(tmp_path, monkeypatch):
     assert 'read_velocities = true' in (out / 'card.inpt').read_text()
     assert abs(m['net_charge']) < 1e-9
     assert [c[0] for c in tools.calls][-2:] == ['parmchk2', 'tleap']
+
+
+class Dynemol:
+    """Model 0 K annealing: each chunk moves every atom `rate` of the way to a
+    target (the input with carbons lifted alternately by +-lift in z), with
+    E pot = scale * sum |r - target|^2. Writes nuclear_dyn.dat and frames.pdb."""
+
+    def __init__(self, lift=0.05, rate=0.9, scale=1.0):
+        self.lift, self.rate, self.scale, self.target, self.runs = lift, rate, scale, None, []
+
+    def _read(self, path):
+        lines = [l for l in open(path) if l.startswith('ATOM')]
+        return lines, np.array([[float(l[30:38]), float(l[38:46]), float(l[46:54])] for l in lines])
+
+    def run(self, path, launcher=None):
+        self.runs.append(path.name)
+        lines, xyz = self._read(path / 'input.pdb')
+        cryst = next(l for l in open(path / 'input.pdb') if l.startswith('CRYST1'))
+        box = np.array([float(cryst[6:15]), float(cryst[15:24]), float(cryst[24:33])])
+        if self.target is None:
+            carbons = [k for k, l in enumerate(lines) if l[76:78].strip() == 'C']
+            self.target = xyz.copy()
+            for n, k in enumerate(carbons):
+                self.target[k, 2] += self.lift * (-1) ** n
+
+        def delta(x):
+            d = x - self.target
+            return d - box * np.round(d / box)
+
+        card = (path / 'card.inpt').read_text()
+        steps = int(card.split('n_t =')[1].split()[0])
+        rows, x = [], xyz.copy()
+        for k, step in enumerate(range(0, steps + 1, 100)):
+            f = 1 - (1 - self.rate) ** (step / steps)
+            x = xyz - f * delta(xyz)
+            e = self.scale * float((delta(x) ** 2).sum())
+            rows.append(f'{step} 0.0 0.0 {e:.10f} {e:.10f}\n')
+        (path / 'ancillary.trunk').mkdir(exist_ok=True)
+        (path / 'ancillary.trunk' / 'nuclear_dyn.dat').write_text(''.join(rows))
+        atoms = ''.join(l[:30] + f'{p[0]:8.3f}{p[1]:8.3f}{p[2]:8.3f}' + l[54:] for l, p in zip(lines, x))
+        (path / 'frames.pdb').write_text(f'model trajectory\nTITLE     t= {steps * 0.0005:.4f}\n{cryst}MODEL        1\n'
+                                         f'{atoms}MASTER\nEND\n')
+
+    def check(self, path, **kw):
+        from dynemol_agent.run_validation import RunResult
+        return RunResult()
+
+
+def prepare_annealed(tmp_path, monkeypatch, dyn=None, **kw):
+    dyn = dyn or Dynemol()
+    tools = Tools()
+    launcher = tmp_path / 'launcher.sh'
+    launcher.write_text('#!/bin/sh\n')
+    launcher.chmod(0o755)
+    with patch('dynemol_agent.dynemol.run', side_effect=dyn.run), \
+            patch('dynemol_agent.run_validation.check_run', side_effect=dyn.check):
+        m, out, tools = prepare(tmp_path, monkeypatch, tools, launcher=launcher, **kw)
+    return m, out, tools, dyn
+
+
+def test_anneal_relaxes_the_framework_and_recharges_at_the_relaxed_geometry(tmp_path, monkeypatch):
+    m, out, tools, dyn = prepare_annealed(tmp_path, monkeypatch)
+    a = m['annealing'][0]
+    assert a['converged'] and len(a['chunks']) >= 2 and a['energy_change_eV_per_atom'] < 0
+    assert dyn.runs[:2] == ['chunk_01', 'chunk_02']
+    anneal_card = (out / 'anneal_01' / 'card.inpt').read_text()
+    assert 'temperature = 0\n' in anneal_card and 'read_velocities = false' in anneal_card
+    assert 'read_velocities = true' in (out / 'card.inpt').read_text()
+    # the final structure is the relaxed one: carbons lifted by about +-0.05 A
+    final = F.read_pdb(out / 'input.pdb')
+    z = final.xyz[[i for i, e in enumerate(final.el) if e == 'C'], 2]
+    assert np.allclose(np.abs(z - np.median(z)), 0.05, atol=0.006)
+    assert [c[1] for c in tools.calls if c[0] == 'antechamber'][-1] == 'recharge_01'
+    r = m['recharge']['passes'][0]
+    assert r['pass'] == 1 and r['max_charge_change_e'] > 1e-3 and r['largest_torsion_change_deg'] > 1
+    assert m['geometry'].startswith('relaxed') and 'amber/recharge_01/COF.prmtop' in m['files']
+    assert abs(m['net_charge']) < 1e-9 and m['checks']['bond_length_warnings'] == []
+
+
+def test_recharge_iterates_until_the_charges_stop_changing(tmp_path, monkeypatch):
+    m, out, tools, dyn = prepare_annealed(tmp_path, monkeypatch, recharge=4)
+    passes = m['recharge']['passes']
+    assert len(passes) == 2                                   # the second pass changes nothing: stop
+    assert passes[1]['max_charge_change_e'] < fp.RECHARGE_LIMIT_E <= passes[0]['max_charge_change_e']
+    assert (out / 'anneal_02').is_dir() and not (out / 'anneal_03').exists()
+
+
+def test_unconverged_annealing_warns_and_continues(tmp_path, monkeypatch):
+    settings = fp.AnnealSettings(max_chunks=2)
+    m, out, tools, dyn = prepare_annealed(tmp_path, monkeypatch, Dynemol(rate=0.2), anneal_settings=settings)
+    assert not m['annealing'][0]['converged'] and len(m['annealing'][0]['chunks']) == 2
+    assert any('annealing pass 1 stopped' in n for n in m['charge_transfer'])
+
+
+def test_changed_types_after_relaxing_stop_the_preparation(tmp_path, monkeypatch):
+    from dynemol_agent.errors import AgentError
+    tools = Tools(retype_after=1)
+    launcher = tmp_path / 'launcher.sh'
+    launcher.write_text('#!/bin/sh\n')
+    dyn = Dynemol()
+    with patch('dynemol_agent.dynemol.run', side_effect=dyn.run), \
+            patch('dynemol_agent.run_validation.check_run', side_effect=dyn.check), \
+            pytest.raises(AgentError, match='types changed'):
+        prepare(tmp_path, monkeypatch, tools, launcher=launcher)
+
+
+def test_recharge_needs_a_launcher(tmp_path, monkeypatch):
+    from dynemol_agent.errors import AgentError
+    monkeypatch.delenv('DYNEMOL_AGENT_LAUNCHER', raising=False)
+    with pytest.raises(AgentError, match='launcher'):
+        prepare(tmp_path, monkeypatch)
