@@ -696,3 +696,21 @@ def test_bond_codes_make_as_many_rings_aromatic_as_a_kekule_structure_allows(nam
     idx = {frozenset(b): k for k, b in enumerate(bonds)}
     got = sum(all(c[idx[frozenset((r[k], r[(k + 1) % 6]))]] in (7, 8) for k in range(6)) for r in rings)
     assert got == aromatic
+
+
+def test_keto_enamine_cut_moves_past_exocyclic_double_bonds():
+    # ATFG-COF (Tp + hydrazine), keto-enamine: the ring's exocyclic C=CH and C=O
+    # are double bonds, so the cut goes to the C-N single bond and caps sit on N
+    from pathlib import Path
+    src = F.read_cell(Path(__file__).parent / 'fixtures' / 'frameworks' / 'atfg_ketoenamine.xyz')
+    o, _ = F.to_orthorhombic(src)
+    c = F.replicate(o, 1, 1, 3)
+    nb = F.bond_graph(c)
+    unit, shift, cut, ring_units = F.units(c, nb)
+    assert {''.join(sorted(c.el[i] + c.el[j])) for i, j, _ in cut} == {'CN'}
+    frag = F.cut_fragment(c, nb, F.symmetry_classes(c.el, nb))
+    bonds = [tuple(b) for b in frag['bonds']]
+    capped = [[j for b in bonds if i in b for j in b if j != i][0]
+              for i, o_ in enumerate(frag['origin']) if o_ is None]
+    assert {frag['el'][j] for j in capped} == {'N'}
+    assert F.valence_errors(frag['el'], bonds, F.bond_codes(frag['el'], bonds)) == []

@@ -593,7 +593,11 @@ def units(cell, nb):
     """Split the framework into units joined by cuttable single bonds.
 
     A bond is cuttable when it joins a ring atom to a heavy atom outside that
-    ring system (aryl-imine, aryl-aryl, aryl-amine ... links). Returns
+    ring system (aryl-imine, aryl-aryl, aryl-amine ... links) and is single in
+    the cell's bond-order structure: an exocyclic double bond (the ring C=CH and
+    C=O of a keto-enamine) joins its atom to the ring system and is never cut,
+    since an H cap cannot replace half of a double bond; the cut moves out to
+    the next single bond. Returns
     (unit per atom, atom image relative to its unit root, cuttable bonds
     (i, j, image), units that contain ring atoms).
     """
@@ -610,6 +614,18 @@ def units(cell, nb):
         parent[find(i)] = find(j)
         in_ring |= {i, j}
     system = [find(i) if i in in_ring else None for i in range(cell.n)]
+    pairs = periodic_bonds(nb)
+    try:
+        multiple = {p for p, c in zip(pairs, bond_codes(cell.el, pairs)) if c in (2, 3)}
+    except ValueError:              # no closed-shell structure: the fragment check reports it
+        multiple = set()
+    grown = True                    # atoms double-bonded to a ring system join it (ring C=CH, C=O)
+    while grown:
+        grown = False
+        for i, j in multiple:
+            for a, b in ((i, j), (j, i)):
+                if system[a] is not None and system[b] is None:
+                    system[b], grown = system[a], True
     cut = set()
     for i in range(cell.n):
         for j, s in nb[i]:
@@ -617,7 +633,8 @@ def units(cell, nb):
                 continue
             if (i, j, s) in ring or (j, i, tuple(-x for x in s)) in ring:
                 continue
-            if (system[i] is not None or system[j] is not None) and system[i] != system[j]:
+            if (system[i] is not None or system[j] is not None) and system[i] != system[j] \
+                    and tuple(sorted((i, j))) not in multiple:
                 cut.add((i, j, s))
     # units = components without the cut bonds; each must be finite
     unit, shift = [-1] * cell.n, [None] * cell.n
