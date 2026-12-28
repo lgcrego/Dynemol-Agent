@@ -241,13 +241,17 @@ class AnnealSettings:
     thermostat), in chunks, until
     the potential energy changes by less than tolerance over a chunk. Chunks after
     the first continue exactly from the previous one (binary coordinates and
-    velocities), so the cuts only serve the stopping test. Each pass
+    velocities), so the cuts only serve the stopping test. The friction is
+    1/(2 tau): strong in the first chunk (tau 0.1 ps), weaker afterwards (0.5 ps),
+    since overdamped soft modes (a rippling sheet) settle faster with less
+    friction while stiff modes drain within about a picosecond either way. Each pass
     starts from the structure displaced at random (Gaussian, displacement_A per
     component, no net shift): damped dynamics from rest cannot leave a symmetric
     saddle (a planar layer stays exactly planar), the displaced start can."""
     dt_fs: float = 0.5
     displacement_A: float = 0.02
-    thermostat_ps: float = 0.1
+    thermostat_ps: float = 0.1                   # chunk 1: drains the displacement and stiff modes
+    thermostat_later_ps: float = 0.5             # later chunks: near critical damping of soft collective modes
     chunk_ps: float = 2.0
     max_chunks: int = 10
     tolerance_eV_per_atom: float = 1e-5          # 0.01 meV/atom per chunk
@@ -288,7 +292,8 @@ def anneal(work, cell, nb, types, residue, forcefield, launcher, periodic, setti
                 prepare_run(path, start, forcefield, work / 'card.inpt', system_kind='framework')
             else:                         # exact continuation: binary coordinates and velocities
                 prep = prepare_continuation(previous, path, [previous / f.name for f in forcefield],
-                                            duration_ps=s.chunk_ps, steps=steps, system_kind='framework')
+                                            duration_ps=s.chunk_ps, steps=steps, system_kind='framework',
+                                            updates={'thermal_relaxation_time': s.thermostat_later_ps})
                 if not prep.ok:
                     raise ValueError('; '.join(prep.errors))
         except (OSError, ValueError) as exc:
@@ -311,7 +316,8 @@ def anneal(work, cell, nb, types, residue, forcefield, launcher, periodic, setti
                              fix='inspect frames.pdb; check the force field and the starting structure.')
         e0, e1 = float(series['potential_eV'][0]), float(series['potential_eV'][-1])
         change = (e1 - (e0 if previous_end is None else previous_end)) / cell.n
-        chunks.append(dict(chunk=path.name, steps=int(series['step'][-1]), potential_start_eV=e0,
+        chunks.append(dict(chunk=path.name, steps=int(series['step'][-1]),
+                           thermostat_ps=s.thermostat_ps if k == 1 else s.thermostat_later_ps, potential_start_eV=e0,
                            potential_end_eV=e1, change_eV_per_atom=change,
                            temperature_end_K=float(series['temperature_K'][-1]), max_bond_stretch=stretch))
         previous_end = e1
@@ -464,7 +470,8 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
         work.mkdir()
         inp = write_inputs(work, F.fold(cell, periodic), types, residue, prmtop, inpcrd, 0., cutoff, damping,
                            periodic, duration_ps=A.chunk_ps, dt_fs=A.dt_fs, tau_t_ps=A.thermostat_ps)
-        print(f'    anneal {k}: Dynemol NVT at 0 K (Berendsen, tau {A.thermostat_ps:g} ps, dt {A.dt_fs:g} fs), '
+        print(f'    anneal {k}: Dynemol NVT at 0 K (Berendsen, tau {A.thermostat_ps:g} ps in the first chunk, '
+              f'{A.thermostat_later_ps:g} ps after; dt {A.dt_fs:g} fs), '
               f'chunks of {A.chunk_ps:g} ps, from a start displaced by {A.displacement_A:g} A (rms per component) ...',
               flush=True)
         cell, rec = anneal(work, cell, nb, types, residue, [inp['prm'], inp['psf']], launcher, periodic, A,

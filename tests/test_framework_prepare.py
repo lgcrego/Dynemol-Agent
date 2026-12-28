@@ -195,6 +195,10 @@ def test_anneal_relaxes_the_framework_and_recharges_at_the_relaxed_geometry(tmp_
     for prev, nxt in zip(a['chunks'], a['chunks'][1:]):
         assert abs(nxt['potential_start_eV'] - prev['potential_end_eV']) < 1e-9
     assert (out / 'anneal_01' / 'chunk_02' / 'sandbox.trunk' / 'coords.inpt').is_file()
+    # strong friction in the first chunk, weaker afterwards
+    cards = [(out / 'anneal_01' / c['chunk'] / 'card.inpt').read_text() for c in a['chunks'][:2]]
+    assert 'thermal_relaxation_time = 0.1' in cards[0] and 'thermal_relaxation_time = 0.5' in cards[1]
+    assert [c['thermostat_ps'] for c in a['chunks'][:2]] == [0.1, 0.5]
     anneal_card = (out / 'anneal_01' / 'card.inpt').read_text()
     assert 'temperature = 0\n' in anneal_card and 'read_velocities = false' in anneal_card
     assert 'read_velocities = true' in (out / 'card.inpt').read_text()
