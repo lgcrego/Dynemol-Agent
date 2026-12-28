@@ -1,6 +1,6 @@
 # Dynemol-Agent — User guide
 
-**Version 0.3.0 · December 2026**
+**Version 0.4.0 · December 2026**
 
 DynEMol research group · Department of Physics · Universidade Federal de Santa Catarina (UFSC)
 
