@@ -827,6 +827,30 @@ def torsion_change(a, b, nb):
     return best
 
 
+def local_change(a, b, nb):
+    """Largest change between cells a and b (same atoms, followed positions) of
+    what the charges depend on: bond lengths (A), bond angles (deg) and heavy-atom
+    torsions (deg, near-linear ones skipped). A rigid motion or a long-wavelength
+    bend of a sheet changes none of them much."""
+    box = np.diag(a.M)
+
+    def vec(c, i, j, s):
+        return c.xyz[j] + np.array(s) * box - c.xyz[i]
+    bond = angle = 0.
+    for i in range(a.n):
+        for j, s in nb[i]:
+            if i < j:
+                bond = max(bond, abs(np.linalg.norm(vec(b, i, j, s)) - np.linalg.norm(vec(a, i, j, s))))
+        for x, (j, sj) in enumerate(nb[i]):
+            for k, sk in nb[i][x + 1:]:
+                th = []
+                for c in (a, b):
+                    u, v = vec(c, i, j, sj), vec(c, i, k, sk)
+                    th.append(degrees(acos(max(-1., min(1., u @ v / (np.linalg.norm(u) * np.linalg.norm(v)))))))
+                angle = max(angle, abs(th[1] - th[0]))
+    return dict(bond_A=float(bond), angle_deg=float(angle), torsion_deg=float(torsion_change(a, b, nb)[0]))
+
+
 def small_rings(cell, nb, sizes=(5, 6)):
     """Rings of heavy atoms with the given sizes, each as [(atom, image), ...]
     with images relative to its first atom; one entry per ring."""

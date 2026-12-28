@@ -239,7 +239,11 @@ class AnnealSettings:
     """Relaxation of the framework at the fixed cell before the final charges:
     Dynemol NVT with a 0 K Berendsen bath (velocity-scaling friction, atomic
     thermostat), in chunks, until
-    the potential energy changes by less than tolerance over a chunk. Chunks after
+    the potential energy changes by less than tolerance over a chunk, or until the
+    local geometry the charges depend on (bond lengths, angles, heavy-atom torsions)
+    changes by less than the settled_* limits over a chunk: a large monolayer can
+    keep rippling for many chunks, a long-wavelength bend that changes the energy
+    a little and the charges not at all (it is left to thermalization). Chunks after
     the first continue exactly from the previous one (binary coordinates and
     velocities), so the cuts only serve the stopping test. The friction is
     1/(2 tau): strong in the first chunk (tau 0.1 ps), weaker afterwards (0.5 ps),
@@ -255,6 +259,10 @@ class AnnealSettings:
     chunk_ps: float = 2.0
     max_chunks: int = 10
     tolerance_eV_per_atom: float = 1e-5          # 0.01 meV/atom per chunk
+    # or: the local geometry the charges depend on has settled over a chunk
+    settled_bond_A: float = 0.002
+    settled_angle_deg: float = 0.5
+    settled_torsion_deg: float = 2.0
     bond_stretch: float = 1.5
 
 
@@ -266,7 +274,7 @@ def anneal(work, cell, nb, types, residue, forcefield, launcher, periodic, setti
     from a randomly displaced start. Returns (relaxed cell, followed from `cell`,
     and the record)."""
     from .analysis import NUCLEAR, read_series
-    from .continuation import prepare_continuation, read_final_frame
+    from .continuation import prepare_continuation
     from .dynemol import prepare_run, run
     from .run_validation import check_run
     s = settings
@@ -280,7 +288,7 @@ def anneal(work, cell, nb, types, residue, forcefield, launcher, periodic, setti
     kick = np.random.default_rng(seed).normal(scale=s.displacement_A, size=cell.xyz.shape)
     kick -= kick.mean(axis=0)
     current = F.Cell(cell.el, cell.xyz + kick, cell.M)
-    chunks, previous_end, converged = [], None, False
+    chunks, previous_end, converged, stopped_by = [], None, False, None
     steps = round(1000 * s.chunk_ps / s.dt_fs)
     previous = None
     for k in range(1, s.max_chunks + 1):
@@ -306,9 +314,8 @@ def anneal(work, cell, nb, types, residue, forcefield, launcher, periodic, setti
             raise AgentError('The annealing run did not finish or does not validate.', stage='anneal',
                              where=path, details=list(checked.errors)[:5])
         series = read_series(path / 'ancillary.trunk' / 'nuclear_dyn.dat', NUCLEAR, s.dt_fs)
-        frame = read_final_frame(path / 'frames.pdb')
-        xyz = np.array([[float(a[30:38]), float(a[38:46]), float(a[46:54])] for a in frame.atoms])
-        current = F.follow(current, xyz)
+        before = current
+        current = F.follow(current, _checkpoint_xyz(path, cell.n))
         stretch = float(np.max(lengths(current.xyz) / reference))
         if stretch > s.bond_stretch:
             raise AgentError(f'Annealing: a bond reached {stretch:.2f} x its input length; '
@@ -316,22 +323,39 @@ def anneal(work, cell, nb, types, residue, forcefield, launcher, periodic, setti
                              fix='inspect frames.pdb; check the force field and the starting structure.')
         e0, e1 = float(series['potential_eV'][0]), float(series['potential_eV'][-1])
         change = (e1 - (e0 if previous_end is None else previous_end)) / cell.n
+        local = F.local_change(before, current, nb)
         chunks.append(dict(chunk=path.name, steps=int(series['step'][-1]),
                            thermostat_ps=s.thermostat_ps if k == 1 else s.thermostat_later_ps, potential_start_eV=e0,
                            potential_end_eV=e1, change_eV_per_atom=change,
-                           temperature_end_K=float(series['temperature_K'][-1]), max_bond_stretch=stretch))
+                           temperature_end_K=float(series['temperature_K'][-1]), max_bond_stretch=stretch,
+                           local_change=local))
         previous_end = e1
         if k > 1 and abs(change) < s.tolerance_eV_per_atom:
-            converged = True
+            converged, stopped_by = True, 'energy'
+            break
+        if k > 1 and (local['bond_A'] < s.settled_bond_A and local['angle_deg'] < s.settled_angle_deg
+                      and local['torsion_deg'] < s.settled_torsion_deg):
+            converged, stopped_by = True, 'local geometry'
             break
     first = chunks[0]['potential_start_eV']
     record = dict(settings=asdict(s), displacement_seed=seed,
                   displacement_rms_A=float(np.sqrt(np.mean(np.sum(kick ** 2, axis=1)))),
-                  chunks=chunks, converged=converged,
+                  chunks=chunks, converged=converged, stopped_by=stopped_by,
                   energy_change_eV_per_atom=(chunks[-1]['potential_end_eV'] - first) / cell.n,
                   last_change_eV_per_atom=chunks[-1]['change_eV_per_atom'],
                   temperature_end_K=chunks[-1]['temperature_end_K'])
     return current, record
+
+
+def _checkpoint_xyz(path, n):
+    """Final coordinates (A) at full precision from Dynemol's binary checkpoint."""
+    import struct
+    from .dynemol import COORDS_OUTPUT, inspect_coordinate_restart
+    info = inspect_coordinate_restart(path / COORDS_OUTPUT, expected_atoms=n)
+    raw = (path / COORDS_OUTPUT).read_bytes()
+    endian = '<' if raw[8:12] == struct.pack('<i', 1) else '>'
+    rec = struct.Struct(endian + 'ii3s2s2s3d')
+    return np.array([rec.unpack_from(raw, 44 + k * rec.size)[5:] for k in range(info['atoms'])])
 
 
 def recharge_fragment(work, cell, nb, classes, chosen, types, limit=F.CHARGE_RESIDUAL_LIMIT):
@@ -478,8 +502,11 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
                            seed=(seed + k) % 2**32)
         rec['directory'] = work.name
         annealing.append(rec)
+        last = rec['chunks'][-1]['local_change']
         print(f'    anneal {k}: {len(rec["chunks"])} chunk(s), E pot {1000*rec["energy_change_eV_per_atom"]:+.3f} '
-              f'meV/atom, last chunk {1000*rec["last_change_eV_per_atom"]:+.4f} meV/atom'
+              f'meV/atom, last chunk {1000*rec["last_change_eV_per_atom"]:+.4f} meV/atom; local geometry over the '
+              f'last chunk: bonds {last["bond_A"]:.4f} A, angles {last["angle_deg"]:.2f} deg, torsions '
+              f'{last["torsion_deg"]:.2f} deg' + (f'; settled ({rec["stopped_by"]})' if rec['converged'] else '')
               + ('' if rec['converged'] else f'  WARNING: not converged within {A.max_chunks} chunks'),
               flush=True)
         if not rec['converged']:

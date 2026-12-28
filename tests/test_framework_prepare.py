@@ -245,3 +245,12 @@ def test_recharge_needs_a_launcher(tmp_path, monkeypatch):
     monkeypatch.delenv('DYNEMOL_AGENT_LAUNCHER', raising=False)
     with pytest.raises(AgentError, match='launcher'):
         prepare(tmp_path, monkeypatch)
+
+
+def test_annealing_stops_when_the_local_geometry_has_settled(tmp_path, monkeypatch):
+    settings = fp.AnnealSettings(tolerance_eV_per_atom=1e-15)    # the energy rule cannot stop it
+    m, out, tools, dyn = prepare_annealed(tmp_path, monkeypatch, Dynemol(rate=0.99), anneal_settings=settings)
+    a = m['annealing'][0]
+    assert a['converged'] and a['stopped_by'] == 'local geometry' and len(a['chunks']) < settings.max_chunks
+    last = a['chunks'][-1]['local_change']
+    assert last['bond_A'] < settings.settled_bond_A and last['torsion_deg'] < settings.settled_torsion_deg

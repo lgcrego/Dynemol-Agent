@@ -530,3 +530,17 @@ def test_torsion_change_skips_linear_groups_and_ring_tilt_sees_a_rotated_ring():
     turned = (c.xyz - 10.) @ rot.T + 10.
     angle, ring = F.ring_tilt_change(c, F.Cell(el, turned, c.M), nb)
     assert abs(angle - 40.) < 1e-6 and sorted(ring) == list(range(6))
+
+
+def test_local_change_ignores_a_gentle_bend_and_sees_a_bond_change():
+    c = F.replicate(polyphenylene(), 6, 1)
+    nb = F.bond_graph(c)
+    L = c.M[0, 0]
+    bent = c.xyz.copy()
+    bent[:, 2] += 0.5 * np.sin(2 * np.pi * c.xyz[:, 0] / L)      # 0.5 A ripple over the cell
+    d = F.local_change(c, F.Cell(c.el, bent, c.M), nb)
+    assert d['bond_A'] < 0.02 and d['angle_deg'] < 2 and d['torsion_deg'] < 5
+    assert F.local_change(c, F.Cell(c.el, c.xyz + 0.3, c.M), nb)['bond_A'] < 1e-9
+    stretched = c.xyz.copy()
+    stretched[1] += (stretched[1] - stretched[0]) * 0.02
+    assert F.local_change(c, F.Cell(c.el, stretched, c.M), nb)['bond_A'] > 0.02
