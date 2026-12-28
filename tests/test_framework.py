@@ -575,7 +575,8 @@ def _ac_line(k, name, xyz, q, t):
     return f'ATOM{k:7d}  {name:<4s}FRG     1    {xyz[0]:8.3f}{xyz[1]:8.3f}{xyz[2]:8.3f}{q:10.6f}{t:>10s}'
 
 
-def test_am1bcc_chain_keeps_our_bond_types_and_equalizes_equivalent_atoms(tmp_path):
+@pytest.mark.parametrize('antechamber_valid', [False, True])
+def test_am1bcc_chain_keeps_our_bond_types_and_equalizes_equivalent_atoms(tmp_path, antechamber_valid):
     from unittest.mock import patch
     from dynemol_agent import framework_prepare as fp
     c = F.replicate(polyphenylene(), 6, 1)
@@ -589,7 +590,10 @@ def test_am1bcc_chain_keeps_our_bond_types_and_equalizes_equivalent_atoms(tmp_pa
         seen.append(list(command))
         if command[0] == 'antechamber' and '-fo' in command and command[command.index('-o') + 1] == 'fragment.ac':
             lines = [_ac_line(k + 1, f'{e}{k:03d}', p, 0., e) for k, (e, p) in enumerate(zip(frag['el'], frag['xyz']))]
-            lines += [f'BOND{k + 1:5d}{a + 1:5d}{b + 1:5d}{1:5d}   X Y' for k, (a, b) in enumerate(frag['bonds'])]
+            ante = ([{7: 8, 8: 7}.get(x, x) for x in F.bond_codes(frag['el'], frag['bonds'])]   # valid, other phase
+                    if antechamber_valid else [1] * len(frag['bonds']))                          # impossible
+            lines += [f'BOND{k + 1:5d}{a + 1:5d}{b + 1:5d}{c:5d}   X Y'
+                      for k, ((a, b), c) in enumerate(zip(frag['bonds'], ante))]
             (work / 'fragment.ac').write_text('\n'.join(lines) + '\n')
         elif command[0] == 'antechamber':                 # -c mul: model charges, symmetry broken on purpose
             assert '-j' in command and command[command.index('-j') + 1] == '0'
@@ -612,11 +616,13 @@ def test_am1bcc_chain_keeps_our_bond_types_and_equalizes_equivalent_atoms(tmp_pa
                      for l in (work / 'fragment_bcc.ac').read_text().splitlines()]
             (work / 'fragment_typed.ac').write_text('\n'.join(lines) + '\n')
     with patch.object(fp, '_run', side_effect=run):
-        fp.am1bcc_charges(tmp_path, frag)
+        source = fp.am1bcc_charges(tmp_path, frag)
+    assert source.startswith('antechamber' if antechamber_valid else 'connectivity')
     assert [x[0] for x in seen] == ['antechamber', 'antechamber', 'am1bcc', 'atomtype']
     assert seen[2][seen[2].index('-j') + 1] == '1'
     pre = [int(l.split()[4]) for l in (tmp_path / 'fragment_pre.ac').read_text().splitlines() if l.startswith('BOND')]
-    assert pre == F.bond_codes(frag['el'], frag['bonds']) and 7 in pre and 8 in pre
+    ours = F.bond_codes(frag['el'], frag['bonds'])
+    assert pre == ([{7: 8, 8: 7}.get(x, x) for x in ours] if antechamber_valid else ours) and 7 in pre and 8 in pre
     atoms = F.read_mol2_atoms(tmp_path / 'fragment_bcc.mol2')
     cls = F.symmetry_classes(frag['el'], [[(b, (0, 0, 0)) for b in
                                            [y if x == i else x for x, y in frag['bonds'] if i in (x, y)]]
@@ -646,3 +652,33 @@ def test_paired_types_are_set_per_atom_across_a_double_bond_of_one_class():
     assert sorted(new[:2]) == ['ce', 'cf'] and 'changed' in note           # ce=cf, not ce-ce
     same, _ = F.pair_types(el, nb, ['ce', 'cf'] + types[2:])
     assert same[:2] == ['ce', 'cf']                                        # already consistent: unchanged
+
+
+def _rings_and_h(rings, extra, n):
+    bonds = sorted({tuple(sorted((r[k], r[(k + 1) % len(r)]))) for r in rings for k in range(len(r))}
+                   | {tuple(sorted(b)) for b in extra})
+    el, deg = ['C'] * n, [0] * n
+    for a, b in bonds:
+        deg[a] += 1
+        deg[b] += 1
+    for i in range(n):
+        for _ in range(3 - deg[i]):
+            el.append('H')
+            bonds.append((i, len(el) - 1))
+    return el, bonds
+
+
+@pytest.mark.parametrize('name, rings, extra, n, aromatic', [
+    ('naphthalene', [[0, 1, 2, 3, 4, 5], [4, 6, 7, 8, 9, 5]], [], 10, 2),
+    ('triphenylene', [[0, 1, 2, 3, 4, 5], [0, 1, 6, 7, 8, 9], [2, 3, 10, 11, 12, 13], [4, 5, 14, 15, 16, 17]],
+     [], 18, 4),
+    ('anthracene', [[0, 1, 2, 3, 4, 5], [4, 6, 7, 8, 9, 5], [7, 10, 11, 12, 13, 8]], [], 14, 2),   # 3 impossible
+    ('quinodimethane', [[0, 1, 2, 3, 4, 5]], [(0, 6), (3, 7)], 8, 0),
+])
+def test_bond_codes_make_as_many_rings_aromatic_as_a_kekule_structure_allows(name, rings, extra, n, aromatic):
+    el, bonds = _rings_and_h(rings, extra, n)
+    c = F.bond_codes(el, bonds)
+    assert F.valence_errors(el, bonds, c) == []
+    idx = {frozenset(b): k for k, b in enumerate(bonds)}
+    got = sum(all(c[idx[frozenset((r[k], r[(k + 1) % 6]))]] in (7, 8) for k in range(6)) for r in rings)
+    assert got == aromatic

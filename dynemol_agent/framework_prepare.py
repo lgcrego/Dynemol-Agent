@@ -98,25 +98,36 @@ def coverage_depth(frag, classes):
 
 def am1bcc_charges(work, frag):
     """AM1-BCC charges and GAFF2 types of a capped fragment (fragment.mol2 in
-    `work`) -> fragment_bcc.mol2, without antechamber's bondtype step.
+    `work`) -> fragment_bcc.mol2. Returns the source of the bond types.
 
-    antechamber always re-perceives bond orders for -c bcc (it overrides -j 0),
-    and its heuristic search can settle on an impossible structure in large
-    cross-conjugated fragments (4pe-1p: a quinoid ring with C=N=C, typed n1).
-    Here the bond types come from connectivity (framework.bond_codes); sqm gives
-    AM1 Mulliken charges at the given geometry; am1bcc (-j 1: BCC atom types
-    only) adds the bond-charge corrections; atomtype gives the GAFF2 types; the
-    charges of equivalent atoms are averaged, as antechamber does. On n3-cof this
-    reproduces antechamber's own result on every atom."""
-    try:
-        codes = F.bond_codes(frag['el'], frag['bonds'])
-    except ValueError as exc:
-        raise AgentError(f'No valid bond-order structure for the capped fragment: {exc}.',
-                         stage='fragment', where=work / 'fragment.mol2',
-                         fix='the fragment must be a neutral closed-shell molecule; '
-                             'check the structure (missing H, charged groups).') from None
+    Bond types: antechamber's own (bondtype, run when it converts the fragment
+    to AC) whenever every atom's bond orders add up to its valence, which is
+    the usual case; otherwise, from connectivity (framework.bond_codes), with a
+    note. antechamber's -c bcc cannot be used for that fallback, since it always
+    re-perceives bond orders (it overrides -j 0), and in a large cross-conjugated
+    fragment its search can settle on an impossible structure (4pe-1p: a
+    quinoid ring with C=N=C, typed n1). So the charges are built in steps with
+    the chosen bond types: sqm (AM1 Mulliken charges at the given geometry),
+    am1bcc (-j 1: BCC atom types only), atomtype (GAFF2), and charges of
+    equivalent atoms averaged, as antechamber does. On n3-cof this reproduces
+    antechamber's -c bcc on every atom."""
     _run(['antechamber', '-i', 'fragment.mol2', '-fi', 'mol2', '-o', 'fragment.ac', '-fo', 'ac',
           '-pf', 'y'], work, 'antechamber_ac.log')
+    codes = F.read_ac_bonds(work / 'fragment.ac', frag['bonds'])
+    bad = F.valence_errors(frag['el'], frag['bonds'], codes)
+    source = 'antechamber'
+    if bad:
+        try:
+            codes = F.bond_codes(frag['el'], frag['bonds'])
+        except ValueError as exc:
+            raise AgentError(f'No valid bond-order structure for the capped fragment: {exc}.',
+                             stage='fragment', where=work / 'fragment.mol2',
+                             fix='the fragment must be a neutral closed-shell molecule of H, B, C, N, O, '
+                                 'S and halogens; check the structure (missing H, charged groups).') from None
+        source = (f'connectivity (antechamber bondtype gave atoms {", ".join(map(str, bad[:6]))} '
+                  f'an impossible valence)')
+        print(f'    bond types: from connectivity; antechamber gave {len(bad)} atom(s) an impossible '
+              f'valence', flush=True)
     F.set_ac_bonds(work / 'fragment.ac', work / 'fragment_bonds.ac', frag['bonds'], codes)
     _run(['antechamber', '-i', 'fragment_bonds.ac', '-fi', 'ac', '-o', 'fragment_mul.ac', '-fo', 'ac',
           '-c', 'mul', '-nc', '0', '-j', '0', '-pf', 'y', '-ek', SQM_KEYWORDS], work, 'antechamber.log')
@@ -131,6 +142,8 @@ def am1bcc_charges(work, frag):
     charges = F.equalize(frag['el'], frag['bonds'], [q for _, q in atoms])
     F.write_mol2(work / 'fragment_bcc.mol2', 'FRAGMENT', 'FRG', frag['el'], frag['xyz'],
                  [t for t, _ in atoms], charges, frag['bonds'])
+    (work / 'bond_types.txt').write_text(source + '\n')
+    return source
 
 
 def fragment_charges(big, nb, classes, amber, *, limit=F.CHARGE_RESIDUAL_LIMIT,
@@ -170,7 +183,7 @@ def fragment_charges(big, nb, classes, amber, *, limit=F.CHARGE_RESIDUAL_LIMIT,
         print(f'    fragment {index}: {len(frag["el"])} atoms '
               f'({" ".join(f"{e}{fc[e]}" for e in sorted(fc))}), {frag["caps"]} H caps; '
               'AM1-BCC ...', flush=True)
-        am1bcc_charges(work, frag)
+        bond_source = am1bcc_charges(work, frag)
         for s_ in range(shell, depth + 1):
             types, charges, notes, residual = F.transfer(big, nb, classes, frag, work / 'fragment_bcc.mol2',
                                                          cap_shell=s_, return_residual=True)
@@ -178,6 +191,7 @@ def fragment_charges(big, nb, classes, amber, *, limit=F.CHARGE_RESIDUAL_LIMIT,
             level = dict(shell=s_, cut_shell=shell, fragment=work.name, fragment_atoms=len(frag['el']),
                          residual_e=residual,
                          residual_e_per_atom=per_atom, converged=abs(per_atom) <= limit)
+            level['bond_types'] = bond_source
             levels.append(dict(level, frag=frag, work=work, types=types, charges=charges, notes=notes))
             print(f'    charges, shell > {s_}: residual {per_atom:+.5f} e/atom'
                   + ('  (within the limit)' if level['converged'] else ''), flush=True)
@@ -200,7 +214,7 @@ def fragment_charges(big, nb, classes, amber, *, limit=F.CHARGE_RESIDUAL_LIMIT,
          'cap_shell': chosen['shell'], 'cut_shell': chosen['cut_shell'],
          'directory': chosen['work'].name}) + '\n')
     chosen['levels'] = [{k: lv[k] for k in ('shell', 'cut_shell', 'fragment', 'fragment_atoms', 'residual_e',
-                                            'residual_e_per_atom', 'converged')} for lv in levels]
+                                            'residual_e_per_atom', 'converged', 'bond_types')} for lv in levels]
     chosen['limit'] = limit
     return chosen, levels
 
@@ -402,7 +416,7 @@ def recharge_fragment(work, cell, nb, classes, chosen, types, limit=F.CHARGE_RES
     work.mkdir()
     F.write_mol2(work / 'fragment.mol2', 'FRAGMENT', 'FRG', frag['el'], frag['xyz'], frag['el'],
                  [0.0] * len(frag['el']), frag['bonds'])
-    am1bcc_charges(work, frag)
+    bond_source = am1bcc_charges(work, frag)
     new_types, charges, notes, residual = F.transfer(cell, nb, classes, frag, work / 'fragment_bcc.mol2',
                                                      cap_shell=chosen['shell'], return_residual=True)
     changed = sorted({(t0, t1) for t0, t1 in zip(types, new_types) if t0 != t1})
@@ -415,7 +429,8 @@ def recharge_fragment(work, cell, nb, classes, chosen, types, limit=F.CHARGE_RES
     per_atom = residual / cell.n
     if abs(per_atom) > limit:
         notes = notes + [f'WARNING: residual {per_atom:+.5f} e/atom after relaxing, above the {limit:g} limit']
-    return charges, notes, dict(directory=str(work.relative_to(work.parent.parent)), residual_e=residual,
+    return charges, notes, dict(directory=str(work.relative_to(work.parent.parent)), bond_types=bond_source,
+                                residual_e=residual,
                                 residual_e_per_atom=per_atom)
 
 

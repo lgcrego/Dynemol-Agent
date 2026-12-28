@@ -928,6 +928,78 @@ def atom_names(el):
 VALENCE = {'H': 1, 'B': 3, 'C': 4, 'N': 3, 'O': 2, 'S': 2, 'F': 1, 'Cl': 1, 'Br': 1, 'I': 1}
 
 
+RING_SEARCH_MAX = 12        # rings per fused cluster searched exhaustively (3^12 phase choices)
+
+
+def choose_ring_phases(rings, need, mate):
+    """Pre-assign the double bonds of six-membered rings so that as many rings as
+    possible alternate fully (aromatic). Each ring of conjugated atoms has two
+    phases; fused rings share atoms, so a phase in one ring constrains its
+    neighbours (naphthalene: both rings alternate only with the shared bond
+    double). Within each cluster of fused rings all phase choices are searched
+    (up to RING_SEARCH_MAX rings; larger clusters, greedily), keeping the
+    largest set of rings that is consistent. Fills `mate`."""
+    options = []
+    for cyc in rings:
+        if all(a in need for a in cyc):
+            options.append([{cyc[(st + 2 * j) % 6]: cyc[(st + 2 * j + 1) % 6] for j in range(3)}
+                            for st in (0, 1)])
+        else:
+            options.append([])
+    for d in options:                      # make each phase symmetric: a->b and b->a
+        for ph in d:
+            ph.update({b: a for a, b in list(ph.items())})
+    # clusters of rings sharing atoms
+    owner = defaultdict(list)
+    for k, cyc in enumerate(rings):
+        if options[k]:
+            for a in cyc:
+                owner[a].append(k)
+    seen, clusters = set(), []
+    for k in range(len(rings)):
+        if options[k] and k not in seen:
+            stack, comp = [k], []
+            seen.add(k)
+            while stack:
+                x = stack.pop()
+                comp.append(x)
+                for a in rings[x]:
+                    for y in owner[a]:
+                        if y not in seen:
+                            seen.add(y)
+                            stack.append(y)
+            clusters.append(sorted(comp))
+
+    def compatible(m, ph):
+        return all(m.get(a, b) == b for a, b in ph.items())
+    for comp in clusters:
+        if len(comp) <= RING_SEARCH_MAX:
+            best = (0, {})
+
+            def search(i, m, count):
+                nonlocal best
+                if count + (len(comp) - i) <= best[0]:
+                    return
+                if i == len(comp):
+                    best = (count, dict(m))
+                    return
+                for ph in options[comp[i]]:
+                    if compatible(m, ph):
+                        search(i + 1, {**m, **ph}, count + 1)
+                search(i + 1, m, count)          # this ring not alternating
+            search(0, {}, 0)
+            chosen = best[1]
+        else:
+            chosen = {}
+            for k in comp:
+                for ph in options[k]:
+                    if compatible(chosen, ph):
+                        chosen.update(ph)
+                        break
+        if all(a not in mate for a in chosen):
+            mate.update(chosen)
+
+
 def bond_codes(el, bonds):
     """Bond types of a neutral closed-shell molecule from connectivity alone, in
     antechamber's AC codes: 1, 2, 3, and 7/8 for the single/double bonds of
@@ -997,14 +1069,7 @@ def bond_codes(el, bonds):
     for i in range(n):
         if el[i] != 'H':
             walk([i])
-    for cyc in rings:                           # rings first: alternate where every atom is free
-        for start in (0, 1):
-            pairs = [(cyc[(start + 2 * j) % 6], cyc[(start + 2 * j + 1) % 6]) for j in range(3)]
-            if all(a in need and b in need and a not in mate and b not in mate for a, b in pairs):
-                for a, b in pairs:
-                    mate[a], mate[b] = b, a
-                break
-
+    choose_ring_phases(rings, need, mate)
     def augment(u, visited):
         for v, _ in nb[u]:                      # a free partner first: keeps the rings' alternation
             if v in need and v not in mate:
@@ -1034,6 +1099,31 @@ def bond_codes(el, bonds):
             for k in ks:
                 codes[k] = 8 if order[k] == 2 else 7
     return codes
+
+
+def read_ac_bonds(path, bonds):
+    """antechamber's bond types from an AC file, in the order of `bonds`."""
+    got = {}
+    for line in Path(path).read_text().splitlines():
+        f = line.split()
+        if f and f[0] == 'BOND':
+            got[frozenset((int(f[2]) - 1, int(f[3]) - 1))] = int(f[4])
+    return [got.get(frozenset(b)) for b in bonds]
+
+
+def valence_errors(el, bonds, codes):
+    """Atoms (1-based) whose bond orders do not add up to their valence; AC codes
+    7 and 8 count as single and double. A missing or unknown code is an error."""
+    total = [0] * len(el)
+    bad = set()
+    for (a, b), c in zip(bonds, codes):
+        o = {1: 1, 2: 2, 3: 3, 7: 1, 8: 2}.get(c)
+        if o is None:
+            bad.update((a + 1, b + 1))
+            continue
+        total[a] += o
+        total[b] += o
+    return sorted(bad | {i + 1 for i, e in enumerate(el) if total[i] != VALENCE.get(e)})
 
 
 def set_ac_bonds(src, dst, bonds, codes):
