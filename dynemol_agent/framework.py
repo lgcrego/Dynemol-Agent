@@ -1006,10 +1006,14 @@ def bond_codes(el, bonds):
                 break
 
     def augment(u, visited):
+        for v, _ in nb[u]:                      # a free partner first: keeps the rings' alternation
+            if v in need and v not in mate:
+                mate[u], mate[v] = v, u
+                return True
         for v, _ in nb[u]:
             if v in need and v not in visited:
                 visited.add(v)
-                if v not in mate or augment(mate[v], visited):
+                if augment(mate[v], visited):
                     mate[u], mate[v] = v, u
                     return True
         return False
@@ -1146,6 +1150,9 @@ def transfer(cell, nb, classes, frag, fragment_mol2, *, cap_shell=CAP_SHELL, ret
         if qs.max() - qs.min() > 0.02:
             lines.append(f'NOTE: class {c} charges spread {qs.min():+.4f} .. {qs.max():+.4f}')
     types = [ctype[c] for c in classes]
+    types, note = pair_types(cell.el, nb, types)
+    if note:
+        lines.append(note)
     q = np.array([cq[c] for c in classes])
     resid = float(q.sum())
     q -= resid / len(q)
@@ -1154,6 +1161,60 @@ def transfer(cell, nb, classes, frag, fragment_mol2, *, cap_shell=CAP_SHELL, ret
     lines.insert(0, f'charge residual before neutralizing: {resid:+.4f} e over {len(q)} atoms '
                     f'({resid/len(q):+.5f} e per atom)')
     return (types, q, lines, resid) if return_residual else (types, q, lines)
+
+
+# GAFF2 paired types: in a conjugated chain a double bond joins an e-like and an
+# f-like atom (ce=cf, cf=ne, cc=cd), a single bond two of the same letter.
+PAIR_LETTER = {'ce': 0, 'cc': 0, 'ne': 0, 'nc': 0, 'cf': 1, 'cd': 1, 'nf': 1, 'nd': 1}
+PAIR_TYPE = {('c', 'e'): 'ce', ('c', 'f'): 'cf', ('c', 'c'): 'cc', ('c', 'd'): 'cd',
+             ('n', 'e'): 'ne', ('n', 'f'): 'nf', ('n', 'c'): 'nc', ('n', 'd'): 'nd'}
+PAIR_FLIP = {'ce': 'cf', 'cf': 'ce', 'cc': 'cd', 'cd': 'cc', 'ne': 'nf', 'nf': 'ne', 'nc': 'nd', 'nd': 'nc'}
+
+
+def pair_types(el, nb, types):
+    """Set the paired GAFF2 types (ce/cf, cc/cd, ne/nf, nc/nd) per atom from the
+    cell's own bond orders: per-class typing gives symmetry-equivalent atoms one
+    type, which is wrong when a double bond joins two of them (the C=C of a
+    tetraphenylethylene core: ce-ce is GAFF2's conjugated single bond). Each
+    conjugated chain is walked from one atom, changing letter across a double
+    bond and keeping it across a single one; the two colourings of a chain are
+    mirror images with the same GAFF2 parameters. Returns (types, note)."""
+    pairs = periodic_bonds(nb)
+    if len({frozenset(p) for p in pairs}) != len(pairs):
+        return types, 'NOTE: two atoms bonded through two images; paired types left per class'
+    try:
+        codes = bond_codes(el, [tuple(p) for p in pairs])
+    except ValueError as exc:
+        return types, f'WARNING: no bond-order structure for the cell ({exc}); paired types left per class'
+    order = {}
+    for (a, b), c in zip(pairs, codes):
+        order[(a, b)] = order[(b, a)] = 2 if c in (2, 8) else 1 if c in (1, 7) else 3
+    out = list(types)
+    letter = {}
+    for start in range(len(el)):
+        if out[start] not in PAIR_LETTER or start in letter:
+            continue
+        letter[start] = PAIR_LETTER[out[start]]
+        stack = [start]
+        while stack:
+            a = stack.pop()
+            for b, _ in nb[a]:
+                if out[b] not in PAIR_LETTER or order[(a, b)] == 3:
+                    continue
+                want = letter[a] ^ (order[(a, b)] == 2)
+                if b in letter:
+                    if letter[b] != want:
+                        return types, ('WARNING: conjugated chain with an odd cycle; paired types left per class')
+                    continue
+                letter[b] = want
+                stack.append(b)
+    changed = 0
+    for i, l in letter.items():
+        if PAIR_LETTER[out[i]] != l:
+            out[i] = PAIR_FLIP[out[i]]
+            changed += 1
+    return out, (f'NOTE: paired types (ce/cf, cc/cd, ne/nf, nc/nd) set per atom from the bond orders; '
+                 f'{changed} atom(s) changed from their class type') if changed else ''
 
 
 def periodic_bonds(nb):

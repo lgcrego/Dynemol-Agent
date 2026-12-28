@@ -625,3 +625,24 @@ def test_am1bcc_chain_keeps_our_bond_types_and_equalizes_equivalent_atoms(tmp_pa
         q = {round(atoms[i][2], 6) for i in range(len(cls)) if cls[i] == k}
         assert len(q) == 1                                 # equivalent atoms share one charge
     assert {a[1] for a in atoms} == {'ca', 'ha'}
+
+
+def test_paired_types_are_set_per_atom_across_a_double_bond_of_one_class():
+    # tetraphenylethylene: the two core carbons are one symmetry class, typed ce by class
+    el, bonds = ['C', 'C'], [(0, 1)]
+    for root in (0, 0, 1, 1):
+        s0 = len(el)
+        el += ['C'] * 6
+        bonds += [(root, s0)] + [(s0 + k, s0 + (k + 1) % 6) for k in range(6)]
+        for k in range(1, 6):
+            el.append('H')
+            bonds.append((s0 + k, len(el) - 1))
+    nb = [[] for _ in el]
+    for a, b in bonds:
+        nb[a].append((b, (0, 0, 0)))
+        nb[b].append((a, (0, 0, 0)))
+    types = ['ce', 'ce'] + ['ha' if e == 'H' else 'ca' for e in el[2:]]
+    new, note = F.pair_types(el, nb, types)
+    assert sorted(new[:2]) == ['ce', 'cf'] and 'changed' in note           # ce=cf, not ce-ce
+    same, _ = F.pair_types(el, nb, ['ce', 'cf'] + types[2:])
+    assert same[:2] == ['ce', 'cf']                                        # already consistent: unchanged
