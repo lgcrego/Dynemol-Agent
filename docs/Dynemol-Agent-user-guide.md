@@ -133,7 +133,7 @@ The suite has 250 tests and runs with pytest (installed by `requirements.txt`, o
 | `tests/fixtures/` | Reference topologies and coordinates: CLB impropers, CLB relaxation data, and a framework cell (`frameworks/atfg_ketoenamine.xyz`) |
 | `overrides/` | Validated supplementary GAFF2 parameters (`DMS.frcmod` for DMSO), suggested by name when needed |
 | `examples/` | Inputs and commands of tested systems (Mode 1, water–acetonitrile, DWFF water–acetonitrile, heptazine in water) and a launcher template |
-| `utils/` | Analysis helpers, e.g. `proton_transfer_check.py` for dissociative water |
+| `utils/` | Helpers: `proton_transfer_check.py` for dissociative water; `build_user_guide_pdf.py` rebuilds `docs/Dynemol-Agent-user-guide.pdf` from this guide (needs Chrome; `mmdc` for the flowcharts) |
 | `docs/` | This guide, the Dynemol engine guide, known issues, development history and technical notes |
 | `requirements.txt` | Verified Python dependencies |
 | `simulations/` | Local generated simulation directories; excluded from Git |
@@ -570,7 +570,7 @@ Supported: neutral closed-shell frameworks of H, C, N, O, F, P, S, Cl, Br and I 
 
 ```bash
 dynemol-agent prepare-framework CELL --output RUN [--recharge 2] [--launcher run-dynemol.sh]
-dynemol-agent run-all --output RUN --launcher run-dynemol.sh      # NVT relaxation and thermalization (§10.11)
+dynemol-agent run-all --output RUN --launcher run-dynemol.sh   # NVT route (§10.11)
 ```
 
 | Option | Meaning / default |
@@ -718,22 +718,24 @@ The card is NVT (no `pressure_relaxation_time`), Berendsen τ_T 0.1 ps, dt 0.2 f
 A run with two recharge passes (CTF-2 monolayer):
 
 ```
-    electrostatics     Wolf, cutoff 12 A, damping 0.25 1/A (alpha*Rc 3, erfc 2.2e-05)
-    fragment 1: 96 atoms (C56 H34 N6), 4 H caps; AM1-BCC ...
-    charges, shell > 3: residual -0.00285 e/atom
-    charges, shell > 4: residual -0.00070 e/atom  (within the limit)
-    anneal 1: ... 5 chunk(s), E pot -23.873 meV/atom, last chunk -0.0117 meV/atom; local geometry over the
-              last chunk: bonds 0.0010 A, angles 0.11 deg, torsions 1.11 deg; settled (local geometry)
-    recharge 1: residual -0.00073 e/atom; charge change max 0.0090 e, rms 0.0050 e; largest change from the
-                input: torsion 9.3 deg, ring tilt 12.7 deg
-    anneal 2: ... 2 chunk(s), E pot -9.709 meV/atom ...; settled (energy)
-    recharge 2: ... charge change max 0.0005 e, rms 0.0003 e ...
-    input geometry: heavy-atom bonds changed by rms 0.017 A (largest 0.024 A) on relaxing
-    cell               60 atoms, a 18.360 b 18.360 c 30.000 A, alpha 90.00 beta 90.00 gamma 120.00
-    box                36.720 x 31.800 x 30.000 A, supercell 2x1x1, 240 atoms, PBC [1, 1, 0]
-    bond types         every cell bond type pair occurs in the fragment interior
-    bond lengths       GAFF2 r0 vs relaxed: largest |r0 - r| 0.020 A (0 above 0.03 A)
-    estimated terms    3 parmchk2 term(s) with penalty > 100 (worst first; all in the record): ...
+electrostatics   Wolf, cutoff 12 A, damping 0.25 1/A (alpha*Rc 3, erfc 2.2e-05)
+fragment 1: 96 atoms (C56 H34 N6), 4 H caps; AM1-BCC ...
+charges, shell > 3: residual -0.00285 e/atom
+charges, shell > 4: residual -0.00070 e/atom  (within the limit)
+anneal 1: ... 5 chunk(s), E pot -23.873 meV/atom, last chunk -0.0117 meV/atom;
+    local geometry over the last chunk: bonds 0.0010 A, angles 0.11 deg,
+    torsions 1.11 deg; settled (local geometry)
+recharge 1: residual -0.00073 e/atom; charge change max 0.0090 e, rms 0.0050 e;
+    largest change from the input: torsion 9.3 deg, ring tilt 12.7 deg
+anneal 2: ... 2 chunk(s), E pot -9.709 meV/atom ...; settled (energy)
+recharge 2: ... charge change max 0.0005 e, rms 0.0003 e ...
+input geometry: heavy-atom bonds changed by rms 0.017 A (largest 0.024 A)
+cell             60 atoms, a 18.360 b 18.360 c 30.000 A, gamma 120.00
+box              36.720 x 31.800 x 30.000 A, supercell 2x1x1, 240 atoms,
+                 PBC [1, 1, 0]
+bond types       every cell bond type pair occurs in the fragment interior
+bond lengths     GAFF2 r0 vs relaxed: largest |r0 - r| 0.020 A (0 above 0.03 A)
+estimated terms  3 parmchk2 term(s) with penalty > 100 (worst first) ...
 ```
 
 What to look at, in order:
@@ -783,24 +785,24 @@ Every segment is validated before it is screened:
 
 ```text
 RUN/
-  input.pdb                      relaxed framework, GAFF2 types as atom names, orthorhombic CRYST1
-  card.inpt                      NVT card (§10.9)
-  velocity_MM.inpt               Maxwell-Boltzmann velocities
-  preparation.json               the record: conversion, fragment, charge_convergence, annealing,
-                                 recharge, geometry_change, checks, files and their SHA-256
-  forcefield/                    input.prm, COF.psf
-  framework_cell.pdb             only after a failure: the converted cell, for inspection
+  input.pdb             relaxed framework, GAFF2 types as atom names
+  card.inpt             NVT card (§10.9)
+  velocity_MM.inpt      Maxwell-Boltzmann velocities
+  preparation.json      the record: conversion, fragment, charge_convergence,
+                        annealing, recharge, geometry_change, checks, file hashes
+  forcefield/           input.prm, COF.psf
+  framework_cell.pdb    only after a failure: the converted cell
   amber/
-    fragment_01/ ...             one directory per fragment tried (antechamber, sqm, am1bcc, parmchk2)
+    fragment_01/ ...    one directory per fragment tried
     fragment.mol2, fragment.json, fragment_bcc.mol2, fragment.frcmod
-                                 the chosen fragment, its classes and caps, its charges, parmchk2 terms
+                        the chosen fragment: classes and caps, charges, terms
     periodic.mol2, tleap.in, tleap.log, COF.prmtop, COF.inpcrd
-                                 topology at the input geometry
-    recharge_01/ ...             per pass: the recut fragment, its charges and the new topology
-  anneal_01/ ...                 per pass: start.pdb (displaced start), chunk_01/, chunk_02/ ...
-  relaxation/stage_01_relax/     after run-all (§10.11)
-  thermalization/                pilot, extensions, production_check/, final_decision.json
-  production_input/              only if the production check passed
+                        topology at the input geometry
+    recharge_01/ ...    per pass: recut fragment, charges, new topology
+  anneal_01/ ...        per pass: start.pdb (displaced), chunk_01/, chunk_02/ ...
+  relaxation/stage_01_relax/    after run-all (§10.11)
+  thermalization/       pilot, extensions, production_check/, final_decision.json
+  production_input/     only if the production check passed
 ```
 
 The final force field comes from the last `recharge_NN` (or from `amber/` with `--recharge 0`); `preparation.json` lists the files used and their hashes.
@@ -941,7 +943,8 @@ The command-line drivers are invoked with `python3 -m dynemol_agent.MODULE` from
 ```bash
 OPENBLAS_NUM_THREADS=1 python3 -m pytest tests -v
 OPENBLAS_NUM_THREADS=1 python3 -m pytest tests/test_improper_export.py -v
-OPENBLAS_NUM_THREADS=1 python3 -m pytest tests/test_framework.py tests/test_framework_prepare.py -v
+OPENBLAS_NUM_THREADS=1 python3 -m pytest -v \
+    tests/test_framework.py tests/test_framework_prepare.py
 ```
 
 The framework tests run the whole preparation with model AmberTools and a model Dynemol (no external programs), and check the bond-type rules on small molecules and on a real cell (ATFG-COF).
