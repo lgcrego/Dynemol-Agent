@@ -1328,13 +1328,13 @@ def transfer(cell, nb, classes, frag, fragment_mol2, *, cap_shell=CAP_SHELL, ret
         types = copied
         changed = sum(t != ctype[c] for t, c in zip(types, classes))
         if changed:
-            lines.append(f'NOTE: GAFF2 types copied per atom from the fragment (antechamber); '
-                         f'{changed} atom(s) differ from their class type')
+            lines.append(f'NOTE: GAFF2 types copied per atom from the fragment (antechamber), bond environments '
+                         f'included; {changed} atom(s) differ from their class type')
     else:
         types = [ctype[c] for c in classes]
         types, note = pair_types(cell.el, nb, types)
-        lines.append(f'NOTE: {len(unmapped)} atom(s) could not be matched to the fragment interior; '
-                     'types per class with paired types from the bond orders')
+        lines.append(f'NOTE: no per-atom typing of the cell reproduces the bond environments of the fragment '
+                     f'({len(unmapped)} atom(s) unsolved); types per class, with paired types from the bond orders')
         if note:
             lines.append(note)
     q = np.array([cq[c] for c in classes])
@@ -1347,7 +1347,7 @@ def transfer(cell, nb, classes, frag, fragment_mol2, *, cap_shell=CAP_SHELL, ret
     return (types, q, lines, resid) if return_residual else (types, q, lines)
 
 
-TYPE_SEARCH_STEPS = 500000  # backtracking budget for one connected group of atoms
+TYPE_SEARCH_STEPS = 20000  # backtracking budget for one group of atoms, beyond one assignment per atom
 
 
 def copy_types(nb, classes, frag, frag_types, *, cap_shell=CAP_SHELL):
@@ -1356,66 +1356,112 @@ def copy_types(nb, classes, frag, frag_types, *, cap_shell=CAP_SHELL):
     Each atom may take any type that antechamber gave its symmetry class in the
     fragment interior (more than cap_shell bonds from every cap): usually one, two
     for classes whose atoms differ in a paired type (cc/cd, ce/cf, ne/nf, nc/nd).
-    The types are chosen so that every bond of the cell has a (class, type) pair
-    that occurs among the fragment's interior bonds; each connected group of
-    atoms with a choice is solved by backtracking. The cell then repeats
-    antechamber's own patterns, including where it puts the bond on which GAFF2's
-    paired types cannot alternate (porphyrin macrocycles), and the type-pair check
-    holds by construction. Returns (types, unsolved atoms); with unsolved atoms
-    the types are None."""
+    The types are chosen so that every bond of the cell, together with the types
+    of its two atoms' other neighbours, matches a bond of the fragment interior
+    (same classes and types). Every bond, angle, torsion and improper of the cell
+    lies in the environment of one of its bonds, so each then has a type
+    combination that occurs in the fragment, which GAFF2 or parmchk2's frcmod
+    covers. The cell repeats antechamber's own patterns, including where it puts
+    the bond on which GAFF2's paired types cannot alternate (porphyrin
+    macrocycles). Atoms with a choice are solved by backtracking with forward
+    checking, one connected group at a time (atoms within three bonds share a
+    torsion, so they constrain each other). Returns (types, unsolved atoms);
+    unsolved atoms have type None."""
     n = len(nb)
     adj = [sorted({j for j, _ in nb[i]}) for i in range(n)]
-    domain = defaultdict(set)
-    seen = set()
     origin, capd = frag['origin'], frag['capdist']
+    fadj = defaultdict(set)
+    for x, y in frag['bonds']:
+        fadj[x].add(y)
+        fadj[y].add(x)
+    domain = defaultdict(set)
     for k, o in enumerate(origin):
         if o is not None and capd[k] > cap_shell:
             domain[classes[o]].add(frag_types[k])
-    for x, y in frag['bonds']:
-        if origin[x] is not None and origin[y] is not None and min(capd[x], capd[y]) > cap_shell:
-            seen.add(_pair(classes[origin[x]], frag_types[x], classes[origin[y]], frag_types[y]))
     if any(not domain[c] for c in set(classes)):
         return [None] * n, list(range(n))
+    found = defaultdict(set)          # (class j, class k) -> {(t_j, t_k, j's other neighbours, k's)}
+    for x, y in frag['bonds']:
+        if origin[x] is None or origin[y] is None or min(capd[x], capd[y]) <= cap_shell:
+            continue                  # (neighbours of atoms beyond the cap shell are never caps)
+        for j, k in ((x, y), (y, x)):
+            side = [tuple(sorted(Counter((classes[origin[z]], frag_types[z]) for z in fadj[a] if z != b).items()))
+                    for a, b in ((j, k), (k, j))]
+            found[(classes[origin[j]], classes[origin[k]])].add((frag_types[j], frag_types[k], *side))
+    envs = {key: [(tj, tk, Counter(dict(sj)), Counter(dict(sk))) for tj, tk, sj, sk in v]
+            for key, v in found.items()}
     types = [next(iter(domain[c])) if len(domain[c]) == 1 else None for c in classes]
 
-    def ok(i, t):
-        return all(_pair(classes[i], t, classes[j], types[j]) in seen for j in adj[i] if types[j] is not None)
-    if any(types[i] is not None and not ok(i, types[i]) for i in range(n)):
-        return [None] * n, list(range(n))      # a bond between fixed types the fragment never shows
+    def bond_ok(j, k):
+        """Some fragment bond environment agrees with what is assigned around j-k."""
+        tj, tk = types[j], types[k]
+        aj = Counter((classes[z], types[z]) for z in adj[j] if z != k and types[z] is not None)
+        ak = Counter((classes[z], types[z]) for z in adj[k] if z != j and types[z] is not None)
+        for fj, fk, nj, nk in envs.get((classes[j], classes[k]), ()):
+            if (tj is None or tj == fj) and (tk is None or tk == fk) \
+                    and all(nj[key] >= c for key, c in aj.items()) and all(nk[key] >= c for key, c in ak.items()):
+                return True
+        return False
+
+    def ok_at(i):
+        """Every bond whose environment contains atom i is still possible."""
+        return all(bond_ok(i, j) and all(bond_ok(j, k) for k in adj[j] if k != i) for j in adj[i])
+
+    def options(i):
+        out = []
+        for t in sorted(domain[classes[i]]):
+            types[i] = t
+            if ok_at(i):
+                out.append(t)
+        types[i] = None
+        return out
+
+    def within3(i):
+        near = {i}
+        for _ in range(3):
+            near |= {z for y in near for z in adj[y]}
+        return near - {i}
+    if not all(bond_ok(j, k) for j in range(n) for k in adj[j] if j < k):
+        return [None] * n, list(range(n))  # fixed types already outside the fragment's environments
     free = {i for i in range(n) if types[i] is None}
+    near = {i: within3(i) & free for i in free}
     done = set()
     for start in sorted(free):
         if start in done:
             continue
-        group, stack = [], [start]
+        group, stack = set(), [start]
         done.add(start)
-        while stack:                            # connected group of atoms with a choice
+        while stack:
             a = stack.pop()
-            group.append(a)
-            for b in adj[a]:
-                if b in free and b not in done:
-                    done.add(b)
-                    stack.append(b)
-        steps = [0]
+            group.add(a)
+            for b in near[a] - done:
+                done.add(b)
+                stack.append(b)
+        opts = {i: options(i) for i in group}
+        budget = [TYPE_SEARCH_STEPS + len(group)]
 
         def solve(left):
             if not left:
                 return True
-            steps[0] += 1
-            if steps[0] > TYPE_SEARCH_STEPS:
-                return False
-            options = {i: [t for t in sorted(domain[classes[i]]) if ok(i, t)] for i in left}
-            i = min(left, key=lambda a: (len(options[a]), a))
-            for t in options[i]:
+            i = min(left, key=lambda a: (len(opts[a]), a))
+            for t in opts[i]:
+                budget[0] -= 1
+                if budget[0] < 0:
+                    break
                 types[i] = t
-                if solve(left - {i}):
+                affected = near[i] & left
+                before = {a: opts[a] for a in affected}
+                for a in affected:     # forward checking: the choices left to atoms near i
+                    opts[a] = options(a)
+                if all(opts[a] for a in affected) and solve(left - {i}):
                     return True
+                opts.update(before)
             types[i] = None
             return False
         limit = sys.getrecursionlimit()
         sys.setrecursionlimit(max(limit, len(group) + 1000))
         try:
-            solved = solve(frozenset(group))
+            solved = all(opts.values()) and solve(frozenset(group))
         finally:
             sys.setrecursionlimit(limit)
         if not solved:
@@ -1474,6 +1520,44 @@ def pair_types(el, nb, types):
             changed += 1
     return out, (f'NOTE: paired types (ce/cf, cc/cd, ne/nf, nc/nd) set per atom from the bond orders; '
                  f'{changed} atom(s) changed from their class type') if changed else ''
+
+
+def bonded_terms(n, bonds, types):
+    """Type combinations of the bonds, angles, torsions and impropers of a molecule or
+    cell, as {'bond': set, 'angle': set, 'torsion': set, 'improper': set}."""
+    adj = [set() for _ in range(n)]
+    for a, b in bonds:
+        adj[a].add(b)
+        adj[b].add(a)
+    t = types
+    out = {'bond': set(), 'angle': set(), 'torsion': set(), 'improper': set()}
+    for a, b in bonds:
+        out['bond'].add(tuple(sorted((t[a], t[b]))))
+    for j in range(n):
+        nj = sorted(adj[j])
+        for x in range(len(nj)):
+            for y in range(x + 1, len(nj)):
+                key = (t[nj[x]], t[j], t[nj[y]])
+                out['angle'].add(min(key, key[::-1]))
+        if len(nj) == 3:
+            out['improper'].add((t[j],) + tuple(sorted(t[z] for z in nj)))
+        for k in nj:
+            if j < k:
+                for i in adj[j] - {k}:
+                    for l in adj[k] - {j, i}:
+                        key = (t[i], t[j], t[k], t[l])
+                        out['torsion'].add(min(key, key[::-1]))
+    return out
+
+
+def term_coverage(cell_bonds, cell_types, frag_bonds, frag_types):
+    """Bonded-term type combinations of the cell that the fragment does not contain.
+    The fragment's terms all have parameters (GAFF2, or parmchk2's frcmod); the cell's
+    are only guaranteed to when they occur in the fragment. Returns text lines."""
+    cell = bonded_terms(len(cell_types), cell_bonds, cell_types)
+    frag = bonded_terms(len(frag_types), frag_bonds, frag_types)
+    return [f'{kind} {"-".join(key)} is in the cell but not in the fragment'
+            for kind in ('bond', 'angle', 'torsion', 'improper') for key in sorted(cell[kind] - frag[kind])]
 
 
 def periodic_bonds(nb):

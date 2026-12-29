@@ -8,6 +8,7 @@ import pytest
 
 from dynemol_agent import framework as F
 from dynemol_agent import framework_prepare as fp
+from dynemol_agent.errors import AgentError
 from test_framework import polyphenylene, write_prmtop
 
 
@@ -284,8 +285,31 @@ def test_boron_stops_at_the_input_with_a_note():
 
 
 def test_leap_errors_show_the_reason():
-    log = ('teLeap: Error!\nCould not find angle parameter: cd - cd - nc\n'
-           'teLeap: Error!\nCould not find angle parameter: cd - cd - nc\nBuilding proper torsion parameters.\n'
-           'teLeap: Error!\nCould not find bond parameter for: cd - nc\nExiting LEaP: Errors = 3; Warnings = 0;')
-    assert fp.leap_errors(log) == ['Could not find angle parameter: cd - cd - nc',
-                                   'Could not find bond parameter for: cd - nc']
+    """LEaP 24 prints 'Error!' and the reason on the next line (as in a DhaTph-COF run)."""
+    log = ('/x/bin/teLeap: Error!\nCould not find angle parameter for atom types: nc - cd - ce\n'
+           '        for atom N00C at position -16.568800, 14.160000, -0.000000,\n'
+           '/x/bin/teLeap: Error!\nCould not find angle parameter for atom types: nc - cd - ce\n'
+           '/x/bin/teLeap: Error!\n ** No torsion terms for atom types: na-cc-ce-cc\n'
+           'Exiting LEaP: Errors = 3; Warnings = 0;')
+    assert fp.leap_errors(log) == ['Could not find angle parameter for atom types: nc - cd - ce',
+                                   '** No torsion terms for atom types: na-cc-ce-cc']
+
+
+def test_leap_failure_on_missing_parameters_names_the_cause(tmp_path, monkeypatch):
+    from pathlib import Path
+    cell = F.read_cell(Path(__file__).parent / 'fixtures' / 'frameworks' / 'dhatph_monolayer.xyz')
+    o, _ = F.to_orthorhombic(cell)
+    nb = F.bond_graph(o)
+    bonds, n = F.periodic_bonds(nb), len(o.el)
+    log = ('teLeap: Error!\nCould not find angle parameter for atom types: nc - cd - ce\n'
+           'Exiting LEaP: Errors = 1; Warnings = 0;')
+    monkeypatch.setattr(fp, '_run', lambda cmd, work, name: (work / name).write_text(log))
+    args = (tmp_path, o, [0] * n, ['c3'] * n, [0.] * n, bonds, 'COF', 'fragment.frcmod')
+    with pytest.raises(AgentError) as exc:
+        fp.build_topology(*args, uncovered=['angle ce-cd-nc is in the cell but not in the fragment'])
+    assert exc.value.stage == 'topology' and list(exc.value.details) == [
+        'Could not find angle parameter for atom types: nc - cd - ce']
+    assert exc.value.fix.startswith('1 bonded term(s)') and 'larger fragment' in exc.value.fix
+    with pytest.raises(AgentError) as exc:
+        fp.build_topology(*args)                     # cause unknown: no guess
+    assert exc.value.fix is None

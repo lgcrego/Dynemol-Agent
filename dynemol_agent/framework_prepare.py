@@ -479,8 +479,15 @@ def parameterize(big, nb, classes, bonds, amber):
                          stage='parameterization', where=amber / 'fragment_bcc.mol2', details=mismatches[:5],
                          fix='check the bond types in fragment_bcc.mol2; a larger fragment (a bigger supercell '
                              'or cut shell) may show the missing pairs.')
+    fragment_types = [t for _, t, _ in F.read_mol2_atoms(amber / 'fragment_bcc.mol2')]
+    uncovered = F.term_coverage(bonds, chosen['types'], [tuple(b) for b in chosen['frag']['bonds']],
+                                fragment_types)
+    if uncovered:       # only when the types could not be copied per atom (transfer's fallback)
+        chosen['notes'].append(f'NOTE: {len(uncovered)} bonded term(s) of the cell have type combinations '
+                               'the fragment does not contain (e.g. ' + uncovered[0].split(' is ')[0] + '); '
+                               'their parameters come from GAFF2 alone')
     return dict(chosen=chosen, levels=levels, types=chosen['types'], charges=chosen['charges'],
-                notes=chosen['notes'], frcmod=frcmod)
+                notes=chosen['notes'], frcmod=frcmod, uncovered=uncovered)
 
 
 def leap_errors(log):
@@ -501,9 +508,11 @@ def leap_errors(log):
     return seen or [l.strip() for l in lines if 'error' in l.lower()]
 
 
-def build_topology(work, cell, classes, types, charges, bonds, residue, frcmod):
+def build_topology(work, cell, classes, types, charges, bonds, residue, frcmod, uncovered=()):
     """periodic.mol2 -> tleap -> prmtop/inpcrd in `work`, and the bond-length check
-    at this geometry. `frcmod` is relative to `work`; the bonded parameters never change."""
+    at this geometry. `frcmod` is relative to `work`; the bonded parameters never change.
+    `uncovered`: the cell's bonded terms absent from the fragment (term_coverage), which
+    explain a LEaP failure on missing parameters."""
     side = np.diag(cell.M)
     F.write_mol2(work / 'periodic.mol2', 'PERIODIC', residue, cell.el, cell.xyz, types, charges, bonds)
     (work / 'tleap.in').write_text(F.leap_input('periodic.mol2', frcmod, side,
@@ -513,8 +522,14 @@ def build_topology(work, cell, classes, types, charges, bonds, residue, frcmod):
     match = re.search(r'Errors\s*=\s*(\d+)\s*;\s*Warnings\s*=\s*(\d+)', log)
     prmtop, inpcrd = work / f'{residue}.prmtop', work / f'{residue}.inpcrd'
     if not match or int(match.group(1)) or not prmtop.is_file():
+        errors = leap_errors(log)
+        missing = any(re.search(r'could not find|no torsion terms', e, re.I) for e in errors)
         raise AgentError('LEaP reported errors while building the periodic topology.', stage='topology',
-                         where=work / 'tleap.log', details=leap_errors(log)[:8])
+                         where=work / 'tleap.log', details=errors[:8],
+                         fix=(f'{len(uncovered)} bonded term(s) of the cell have type combinations the fragment '
+                              'does not contain: no per-atom typing of the cell reproduced the bond environments '
+                              'of the fragment, so its types are per class. A larger fragment (a bigger supercell '
+                              'or cut shell) may show the missing environments.') if missing and uncovered else None)
     rows, warnings = F.bond_length_check(prmtop, cell, classes)
     return dict(prmtop=prmtop, inpcrd=inpcrd, tleap_warnings=int(match.group(2)),
                 bond_rows=rows, bond_warnings=warnings)
@@ -569,7 +584,8 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
     fc = Counter(frag['el'])
 
     # ---- periodic topology and Dynemol inputs
-    top = build_topology(amber, big, classes, types, charges, bonds, residue, 'fragment.frcmod')
+    top = build_topology(amber, big, classes, types, charges, bonds, residue, 'fragment.frcmod',
+                         uncovered=par['uncovered'])
     prmtop, inpcrd, bond_rows, bond_warnings = top['prmtop'], top['inpcrd'], top['bond_rows'], top['bond_warnings']
     used = F.read_prmtop(prmtop)['terms']        # report only estimated terms the cell uses
     frcmod = par['frcmod']
