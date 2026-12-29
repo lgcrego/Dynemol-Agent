@@ -473,10 +473,12 @@ def parameterize(big, nb, classes, bonds, amber):
     mismatches = F.type_pair_check(classes, chosen['types'], bonds, chosen['frag'], amber / 'fragment_bcc.mol2',
                                    cap_shell=chosen['shell'])
     if mismatches:
-        raise AgentError('Bond types in the cell do not match the fragment: the per-class types would give '
-                         'some bonds parameters of the wrong bond order (GAFF2 ce/cf, cc/cd, ne/nf, nc/nd).',
+        raise AgentError('Bond types in the cell do not match the fragment: no choice of the types antechamber '
+                         'gave each class reproduces the fragment on every bond, so some bonds would get '
+                         'parameters of the wrong bond order (GAFF2 ce/cf, cc/cd, ne/nf, nc/nd).',
                          stage='parameterization', where=amber / 'fragment_bcc.mol2', details=mismatches[:5],
-                         fix='this framework needs per-atom paired types; see the known issues.')
+                         fix='check the bond types in fragment_bcc.mol2; a larger fragment (a bigger supercell '
+                             'or cut shell) may show the missing pairs.')
     return dict(chosen=chosen, levels=levels, types=chosen['types'], charges=chosen['charges'],
                 notes=chosen['notes'], frcmod=frcmod)
 

@@ -759,3 +759,66 @@ def test_porphyrin_cof_gets_a_valid_kekule_structure():
     codes = F.bond_codes(big.el, pairs)
     assert F.valence_errors(big.el, pairs, codes) == []
     assert sum(c in (7, 8) for c in codes) == 72                 # all 12 six-membered rings aromatic
+
+
+def _frustrated_typing(el, bonds):
+    """Stand-in for antechamber: GAFF2-like paired types by a breadth-first walk that
+    changes letter across double bonds and keeps any conflict a cycle forces."""
+    codes = F.bond_codes(el, bonds)
+    nbr = [[] for _ in el]
+    for (a, b), c in zip(bonds, codes):
+        nbr[a].append((b, c))
+        nbr[b].append((a, c))
+    arom = {x for (a, b), c in zip(bonds, codes) if c in (7, 8) for x in (a, b)}
+    base = []
+    for i, e in enumerate(el):
+        nh = any(el[j] == 'H' for j, _ in nbr[i])
+        base.append({'H': 'h', 'O': 'oh'}.get(e) or ('ca' if i in arom else 'cc') if e != 'N'
+                    else ('na' if nh else 'nc'))
+    letter = {}
+    for s in range(len(el)):
+        if base[s] in ('cc', 'nc') and s not in letter:
+            letter[s], queue = 0, [s]
+            while queue:
+                a = queue.pop(0)
+                for b, c in nbr[a]:
+                    if base[b] in ('cc', 'nc') and b not in letter:
+                        letter[b] = letter[a] ^ (c in (2, 8))
+                        queue.append(b)
+    return [{'cc': 'cd', 'nc': 'nd'}[t] if letter.get(i) else t for i, t in enumerate(base)]
+
+
+def _dhatph():
+    from pathlib import Path
+    cell = F.read_cell(Path(__file__).parent / 'fixtures' / 'frameworks' / 'dhatph_monolayer.xyz')
+    o, _ = F.to_orthorhombic(cell)
+    per, _ = F.periodicity(o, None)
+    big, _ = F.centre_on_node(o, per)
+    nb = F.bond_graph(big)
+    classes = F.symmetry_classes(big.el, nb)
+    return big, nb, classes, F.cut_fragment(big, nb, classes)
+
+
+def test_copy_types_reproduces_a_frustrated_porphyrin_typing():
+    """The porphyrin macrocycle admits no alternating cc/cd pattern: per-class types with
+    recoloured pairs gave four cd-cd bonds the fragment never shows. Copying the
+    fragment's patterns types every atom with only fragment-seen bond pairs."""
+    big, nb, classes, frag = _dhatph()
+    ftypes = _frustrated_typing(frag['el'], [tuple(b) for b in frag['bonds']])
+    seen = {F._pair(classes[frag['origin'][a]], ftypes[a], classes[frag['origin'][b]], ftypes[b])
+            for a, b in frag['bonds'] if frag['origin'][a] is not None and frag['origin'][b] is not None
+            and min(frag['capdist'][a], frag['capdist'][b]) > F.CAP_SHELL}
+    types, unsolved = F.copy_types(nb, classes, frag, ftypes)
+    assert unsolved == []
+    pairs = {F._pair(classes[i], types[i], classes[j], types[j]) for i, j in F.periodic_bonds(nb)}
+    assert pairs <= seen
+
+
+def test_copy_types_reports_an_impossible_typing():
+    """A three-membered ring of one class, where the fragment only shows alternating
+    cc-cd bonds: an odd ring cannot alternate, so the solver must report it (the
+    caller then falls back to per-class types), never return a wrong typing."""
+    nb = [[(1, (0, 0, 0)), (2, (0, 0, 0))], [(0, (0, 0, 0)), (2, (0, 0, 0))], [(0, (0, 0, 0)), (1, (0, 0, 0))]]
+    frag = {'origin': [0, 1, 2, 0], 'capdist': [9, 9, 9, 9], 'bonds': [(0, 1), (1, 2), (2, 3)]}
+    types, unsolved = F.copy_types(nb, [0, 0, 0], frag, ['cc', 'cd', 'cc', 'cd'])
+    assert sorted(unsolved) == [0, 1, 2] and types == [None, None, None]

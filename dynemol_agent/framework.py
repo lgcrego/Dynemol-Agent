@@ -1323,10 +1323,20 @@ def transfer(cell, nb, classes, frag, fragment_mol2, *, cap_shell=CAP_SHELL, ret
             lines.append(f'NOTE: class {c} has types {dict(tc)}; using {ctype[c]}')
         if qs.max() - qs.min() > 0.02:
             lines.append(f'NOTE: class {c} charges spread {qs.min():+.4f} .. {qs.max():+.4f}')
-    types = [ctype[c] for c in classes]
-    types, note = pair_types(cell.el, nb, types)
-    if note:
-        lines.append(note)
+    copied, unmapped = copy_types(nb, classes, frag, [t for _, t, _ in typed], cap_shell=cap_shell)
+    if not unmapped:
+        types = copied
+        changed = sum(t != ctype[c] for t, c in zip(types, classes))
+        if changed:
+            lines.append(f'NOTE: GAFF2 types copied per atom from the fragment (antechamber); '
+                         f'{changed} atom(s) differ from their class type')
+    else:
+        types = [ctype[c] for c in classes]
+        types, note = pair_types(cell.el, nb, types)
+        lines.append(f'NOTE: {len(unmapped)} atom(s) could not be matched to the fragment interior; '
+                     'types per class with paired types from the bond orders')
+        if note:
+            lines.append(note)
     q = np.array([cq[c] for c in classes])
     resid = float(q.sum())
     q -= resid / len(q)
@@ -1335,6 +1345,83 @@ def transfer(cell, nb, classes, frag, fragment_mol2, *, cap_shell=CAP_SHELL, ret
     lines.insert(0, f'charge residual before neutralizing: {resid:+.4f} e over {len(q)} atoms '
                     f'({resid/len(q):+.5f} e per atom)')
     return (types, q, lines, resid) if return_residual else (types, q, lines)
+
+
+TYPE_SEARCH_STEPS = 500000  # backtracking budget for one connected group of atoms
+
+
+def copy_types(nb, classes, frag, frag_types, *, cap_shell=CAP_SHELL):
+    """GAFF2 types per cell atom that reproduce antechamber's typing of the fragment.
+
+    Each atom may take any type that antechamber gave its symmetry class in the
+    fragment interior (more than cap_shell bonds from every cap): usually one, two
+    for classes whose atoms differ in a paired type (cc/cd, ce/cf, ne/nf, nc/nd).
+    The types are chosen so that every bond of the cell has a (class, type) pair
+    that occurs among the fragment's interior bonds; each connected group of
+    atoms with a choice is solved by backtracking. The cell then repeats
+    antechamber's own patterns, including where it puts the bond on which GAFF2's
+    paired types cannot alternate (porphyrin macrocycles), and the type-pair check
+    holds by construction. Returns (types, unsolved atoms); with unsolved atoms
+    the types are None."""
+    n = len(nb)
+    adj = [sorted({j for j, _ in nb[i]}) for i in range(n)]
+    domain = defaultdict(set)
+    seen = set()
+    origin, capd = frag['origin'], frag['capdist']
+    for k, o in enumerate(origin):
+        if o is not None and capd[k] > cap_shell:
+            domain[classes[o]].add(frag_types[k])
+    for x, y in frag['bonds']:
+        if origin[x] is not None and origin[y] is not None and min(capd[x], capd[y]) > cap_shell:
+            seen.add(_pair(classes[origin[x]], frag_types[x], classes[origin[y]], frag_types[y]))
+    if any(not domain[c] for c in set(classes)):
+        return [None] * n, list(range(n))
+    types = [next(iter(domain[c])) if len(domain[c]) == 1 else None for c in classes]
+
+    def ok(i, t):
+        return all(_pair(classes[i], t, classes[j], types[j]) in seen for j in adj[i] if types[j] is not None)
+    if any(types[i] is not None and not ok(i, types[i]) for i in range(n)):
+        return [None] * n, list(range(n))      # a bond between fixed types the fragment never shows
+    free = {i for i in range(n) if types[i] is None}
+    done = set()
+    for start in sorted(free):
+        if start in done:
+            continue
+        group, stack = [], [start]
+        done.add(start)
+        while stack:                            # connected group of atoms with a choice
+            a = stack.pop()
+            group.append(a)
+            for b in adj[a]:
+                if b in free and b not in done:
+                    done.add(b)
+                    stack.append(b)
+        steps = [0]
+
+        def solve(left):
+            if not left:
+                return True
+            steps[0] += 1
+            if steps[0] > TYPE_SEARCH_STEPS:
+                return False
+            options = {i: [t for t in sorted(domain[classes[i]]) if ok(i, t)] for i in left}
+            i = min(left, key=lambda a: (len(options[a]), a))
+            for t in options[i]:
+                types[i] = t
+                if solve(left - {i}):
+                    return True
+            types[i] = None
+            return False
+        limit = sys.getrecursionlimit()
+        sys.setrecursionlimit(max(limit, len(group) + 1000))
+        try:
+            solved = solve(frozenset(group))
+        finally:
+            sys.setrecursionlimit(limit)
+        if not solved:
+            for i in group:
+                types[i] = None
+    return types, [i for i in range(n) if types[i] is None]
 
 
 # GAFF2 paired types: in a conjugated chain a double bond joins an e-like and an
