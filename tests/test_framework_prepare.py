@@ -281,3 +281,11 @@ def test_boron_stops_at_the_input_with_a_note():
     with pytest.raises(AgentError, match='Si'):
         fp.check_elements(['C', 'H', 'Si'])
     fp.check_elements(['C', 'H', 'N', 'O', 'S', 'F', 'Cl'])        # supported: no error
+
+
+def test_leap_errors_show_the_reason():
+    log = ('teLeap: Error!\nCould not find angle parameter: cd - cd - nc\n'
+           'teLeap: Error!\nCould not find angle parameter: cd - cd - nc\nBuilding proper torsion parameters.\n'
+           'teLeap: Error!\nCould not find bond parameter for: cd - nc\nExiting LEaP: Errors = 3; Warnings = 0;')
+    assert fp.leap_errors(log) == ['Could not find angle parameter: cd - cd - nc',
+                                   'Could not find bond parameter for: cd - nc']

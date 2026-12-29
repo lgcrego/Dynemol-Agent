@@ -483,6 +483,24 @@ def parameterize(big, nb, classes, bonds, amber):
                 notes=chosen['notes'], frcmod=frcmod)
 
 
+def leap_errors(log):
+    """LEaP's error messages with their text: LEaP prints 'Error!' on one line and the
+    reason ('Could not find angle parameter: ca - cd - nc') on the following ones."""
+    lines = log.splitlines()
+    out = []
+    for k, line in enumerate(lines):
+        if re.search(r'\bError!?\s*$', line.strip()) or line.strip().startswith('FATAL'):
+            nxt = next((l.strip() for l in lines[k + 1:k + 3] if l.strip()), '')
+            out.append(nxt if nxt and 'Error' not in nxt else line.strip())
+        elif re.search(r'could not find|unknown|does not have a type|fatal', line, re.I):
+            out.append(line.strip())
+    seen = []
+    for e in out:                       # unique, in order
+        if e not in seen:
+            seen.append(e)
+    return seen or [l.strip() for l in lines if 'error' in l.lower()]
+
+
 def build_topology(work, cell, classes, types, charges, bonds, residue, frcmod):
     """periodic.mol2 -> tleap -> prmtop/inpcrd in `work`, and the bond-length check
     at this geometry. `frcmod` is relative to `work`; the bonded parameters never change."""
@@ -496,8 +514,7 @@ def build_topology(work, cell, classes, types, charges, bonds, residue, frcmod):
     prmtop, inpcrd = work / f'{residue}.prmtop', work / f'{residue}.inpcrd'
     if not match or int(match.group(1)) or not prmtop.is_file():
         raise AgentError('LEaP reported errors while building the periodic topology.', stage='topology',
-                         where=work / 'tleap.log',
-                         details=[l.strip() for l in log.splitlines() if 'error' in l.lower()][:5])
+                         where=work / 'tleap.log', details=leap_errors(log)[:8])
     rows, warnings = F.bond_length_check(prmtop, cell, classes)
     return dict(prmtop=prmtop, inpcrd=inpcrd, tleap_warnings=int(match.group(2)),
                 bond_rows=rows, bond_warnings=warnings)
