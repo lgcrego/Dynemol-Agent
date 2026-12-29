@@ -4,3 +4,4 @@ ParmEd==4.3.1
 scipy==1.17.0
 matplotlib==3.10.8
 rdkit==2026.09.3
+pytest==9.1.1

@@ -4,28 +4,29 @@
 
 DynEMol research group · Department of Physics · Universidade Federal de Santa Catarina (UFSC)
 
-> Scope: classical molecular dynamics of fully flexible liquids and solutions — pure liquids from SMILES (Mode 1) and any system with a Dynemol-ready force field (Mode 2), including Dynemol's dissociative water — with screened thermalization. Passing the screening is strong evidence of a stable, on-target state, not a proof of equilibrium for every property.
+> Scope: classical molecular dynamics, with screened thermalization, of two kinds of system: fully flexible liquids and solutions — pure liquids from SMILES (Mode 1) and any system with a Dynemol-ready force field (Mode 2), including Dynemol's dissociative water — and periodic covalent frameworks (COFs) at a fixed cell, with GAFF2 parameters and AM1-BCC charges. Passing the screening is strong evidence of a stable, on-target state, not a proof of equilibrium for every property.
 
 ## Contents
 
 1. [Overview](#1-overview)
 2. [Installation and environment](#2-installation-and-environment)
 3. [Repository organization](#3-repository-organization)
-4. [Quick start: chlorobenzene](#4-quick-start-chlorobenzene)
-5. [Molecular preparation and force fields](#5-molecular-preparation-and-force-fields)
-6. [Preliminary relaxation](#6-preliminary-relaxation)
-7. [Thermalization](#7-thermalization)
-8. [Physical and statistical assessment](#8-physical-and-statistical-assessment)
+4. [Quick starts](#4-quick-starts)
+5. [Liquids and solutions: preparation and force fields](#5-liquids-and-solutions-preparation-and-force-fields)
+6. [Liquids: preliminary relaxation](#6-liquids-preliminary-relaxation)
+7. [Liquids: thermalization](#7-liquids-thermalization)
+8. [Liquids: physical and statistical assessment](#8-liquids-physical-and-statistical-assessment)
 9. [Analysis and visualization](#9-analysis-and-visualization)
-10. [Inputs, outputs and restart semantics](#10-inputs-outputs-and-restart-semantics)
-11. [Python interfaces and module map](#11-python-interfaces-and-module-map)
-12. [Validation and troubleshooting](#12-validation-and-troubleshooting)
-13. [Production, reproducibility and limitations](#13-production-reproducibility-and-limitations)
-14. [Further documentation](#14-further-documentation)
+10. [Periodic frameworks (COFs)](#10-periodic-frameworks-cofs)
+11. [Inputs, outputs and restart semantics](#11-inputs-outputs-and-restart-semantics)
+12. [Python interfaces and module map](#12-python-interfaces-and-module-map)
+13. [Validation and troubleshooting](#13-validation-and-troubleshooting)
+14. [Production, reproducibility and limitations](#14-production-reproducibility-and-limitations)
+15. [Further documentation](#15-further-documentation)
 
 ## 1. Overview
 
-Dynemol-Agent is a Python orchestration and analysis layer for the [Dynemol Fortran simulation engine](https://github.com/lgcrego/Dynemol). It prepares molecular systems, invokes external tools, organizes MD stages, validates outputs, estimates thermal and statistical properties, and extends thermalization in fixed segments within a specified computational budget. Dynemol itself performs force evaluation and integration of the equations of motion. AmberTools supplies GAFF2 parameterization; Packmol generates initial configurations; ParmEd reads Amber topologies for conversion.
+Dynemol-Agent is a Python orchestration and analysis layer for the [Dynemol Fortran simulation engine](https://github.com/lgcrego/Dynemol). It prepares molecular liquids, solutions and periodic covalent frameworks, invokes external tools, organizes MD stages, validates outputs, estimates thermal and statistical properties, and extends thermalization in fixed segments within a specified computational budget. Dynemol itself performs force evaluation and integration of the equations of motion. AmberTools supplies GAFF2 parameterization; Packmol generates initial configurations; ParmEd reads Amber topologies for conversion.
 
 The scientific objective is to reduce manual supervision without replacing physical judgment with a fixed simulation duration. In particular, a molecular thermostat can regulate center-of-mass motion while internal molecular degrees of freedom remain far from equipartition. The agent treats these temperatures separately and does not use a filtered trend alone to certify equilibrium.
 
@@ -49,13 +50,15 @@ flowchart TD
     H -->|Validation failure| L[Diagnose and preserve evidence]
 ```
 
-Stages A (preparation), B (preliminary relaxation) and C (thermalization) are implemented as explicit workflows. Production MD and system-specific physical analysis (Stages D/E) remain researcher-directed. The engine supports additional electronic and QM/MM capabilities; these are not managed by the agent.
+The flowchart shows the liquid route. Periodic frameworks (chapter 10) follow a shorter NVT route at a fixed cell: preparation with a relax-and-recharge step for the charges, a 2 ps relaxation, then the same pilot, extension and production-check logic, screening temperature and potential energy.
+
+Stages A (preparation), B (preliminary relaxation) and C (thermalization) are implemented as explicit workflows for both routes. Production MD and system-specific physical analysis (Stages D/E) remain researcher-directed. The engine supports additional electronic and QM/MM capabilities; these are not managed by the agent.
 
 ## 2. Installation and environment
 
 ### 2.1 Prerequisites
 
-Linux, Bash, Git, Python 3.11 (development environment), an independently built compatible Dynemol executable and launcher, AmberTools24, and Packmol with periodic packing support (21.2.3 used during development). The engine must support the agent coordinate checkpoint interface and effective thermal metadata. See the separate [Dynemol engine guide](Dynemol_user_guide.pdf) for building the Fortran engine; verify your actual engine branch and compiler requirements. The engine guide describes its master branch, not necessarily the agent-tested SingleNode build.
+Linux, Bash, Git, Python 3.11 (development environment), an independently built compatible Dynemol executable and launcher, AmberTools24 (antechamber, parmchk2 and tleap; am1bcc and atomtype for frameworks), and Packmol with periodic packing support (21.2.3 used during development; liquids only). The engine must support the agent coordinate checkpoint interface and effective thermal metadata. See the separate [Dynemol engine guide](Dynemol_user_guide.pdf) for building the Fortran engine; verify your actual engine branch and compiler requirements. The engine guide describes its master branch, not necessarily the agent-tested SingleNode build.
 
 Clone the repository:
 
@@ -88,6 +91,7 @@ Versions verified in development (`requirements.txt`):
 | SciPy | 1.17.0 | Statistical and relaxation analysis |
 | Matplotlib | 3.10.8 | Figures |
 | RDKit | 2026.09.3 | Mode 1 structures from SMILES; Mode 2 molecules built from a PSF |
+| pytest | 9.1.1 | Test suite (development only) |
 
 `dynemol-agent check-env` lists the Python packages, programs and launcher it finds, and what each missing item is needed for.
 
@@ -113,19 +117,20 @@ The `unset PYTHONPATH` avoids importing AmberTools' bundled Python packages in p
 
 ```bash
 dynemol-agent check-env
-OPENBLAS_NUM_THREADS=1 python3 -m unittest discover -s tests -p 'test*.py'
+OPENBLAS_NUM_THREADS=1 python3 -m pytest -q tests
 dynemol-agent run-all --help
+dynemol-agent prepare-framework --help
 ```
 
-The suite has 159 tests. Tests that need RDKit or ParmEd are skipped where these are missing; with the full environment none should be skipped. This checks the Python layer, not the external programs or the physics.
+The suite has 250 tests and runs with pytest (installed by `requirements.txt`, or `pip install -e '.[test]'`). Do not use `python3 -m unittest discover`: it finds only the 159 tests written as `unittest` classes and silently skips the others, all the framework tests among them. Tests that need RDKit or ParmEd are skipped where these are missing; five tests that need archived simulation data are always skipped. This checks the Python layer, not the external programs or the physics.
 
 ## 3. Repository organization
 
 | Path | Purpose |
 |---|---|
-| `dynemol_agent/` | Python package (28 modules) implementing preparation, execution, analysis and control |
+| `dynemol_agent/` | Python package (28 modules) implementing preparation, execution, analysis and control for liquids and frameworks |
 | `tests/` | Regression tests and explicit scientific validation scripts |
-| `tests/fixtures/` | Reference topologies and coordinates, including CLB impropers |
+| `tests/fixtures/` | Reference topologies and coordinates: CLB impropers, CLB relaxation data, and a framework cell (`frameworks/atfg_ketoenamine.xyz`) |
 | `overrides/` | Validated supplementary GAFF2 parameters (`DMS.frcmod` for DMSO), suggested by name when needed |
 | `examples/` | Inputs and commands of tested systems (Mode 1, water–acetonitrile, DWFF water–acetonitrile, heptazine in water) and a launcher template |
 | `utils/` | Analysis helpers, e.g. `proton_transfer_check.py` for dissociative water |
@@ -135,7 +140,9 @@ The suite has 159 tests. Tests that need RDKit or ParmEd are skipped where these
 
 Historical scripts were archived outside the active repository. The neutral GAFF2 liquid workflow (Mode 1) has a narrower scope than the engine; mixtures, ions, water models and other published force fields go through Mode 2.
 
-## 4. Quick start: chlorobenzene
+## 4. Quick starts
+
+### 4.1 A liquid: chlorobenzene
 
 The following commands run the standard workflow for a **new** chlorobenzene system (100 molecules, 300 K, 1 atm, initial reference density 1.098 g/cm³) from its SMILES. Use a fresh directory; preparation never overwrites a run.
 
@@ -198,7 +205,28 @@ Rerunning the same command resumes: finished phases are skipped (an existing pre
 
 Observed with this sequence (rigid-molecule barostat, warm start not yet in use): chlorobenzene, cyclohexane and DMSO (Tests 44–46) all passed screening at the end of the 20 ps pilot, with 38.5–40.5 ps of MD in total.
 
-## 5. Molecular preparation and force fields
+### 4.2 A framework: CTF-2 monolayer
+
+A covalent triazine framework from a cell file (here a single layer in a 30 Å cell; chapter 10 explains every step):
+
+```bash
+RUN=simulations/ctf2_mono
+dynemol-agent prepare-framework CTF-2-monolayer.xyz --recharge 2 \
+    --output "$RUN" --launcher "$LAUNCHER" | tee "$RUN.prepare.log"
+python3 -m json.tool "$RUN/preparation.json" | less
+```
+
+Check the console report as described in §10.10: the charge residual within the limit, the second recharge changing no charge by more than about 0.001 e, the input-geometry line, the bond-length check and the estimated terms. Then relax and thermalize at the fixed cell:
+
+```bash
+set -o pipefail
+python3 -u -m dynemol_agent.liquid_workflow run-all --output "$RUN" \
+    --launcher "$LAUNCHER" 2>&1 | tee "$RUN.run-all.log"
+```
+
+Observed: the 240-atom monolayer needed one fragment (96 atoms, converged at its second shell level) and two relax-and-recharge passes; the second pass changed no charge by more than 0.0005 e.
+
+## 5. Liquids and solutions: preparation and force fields
 
 ### 5.1 Mode 1 input: SMILES
 
@@ -327,86 +355,7 @@ Consequences downstream:
 - **Mixtures with ordinary molecules (thermal groups).** With DWFF water and other species together (e.g. HOH + ACN), Dynemol keeps the molecular thermostat and treats every DWFF atom as a *thermal group* of its own, while each ordinary molecule is one group (its centre of mass). The same groups are used for the thermostat, the kinetic part of the pressure, the virial (group-centre separations) and the barostat scaling (DWFF atoms scaled individually, other molecules rigidly), so the pressure is consistent: DWFF forces act between groups and enter the virial in full, bonded forces of ordinary molecules act within a group and do not. `thermal_metadata.dat` reports `thermal_groups` and `dwff_atom_groups`, and `temperature_dof = 3 × thermal_groups`. The agent uses the same groups: the warm start and `relax-internal-T` split velocities by group (water atoms have no internal part and keep their velocities), and the internal temperature is that of the ordinary molecules only. Requires a Dynemol build with the thermal-group changes in `Berendsen.f`, `barostat.f` and `MM_forces/f_inter_nonbonding.f`; with an older build the mixture's pressure is inconsistent (atomic kinetic energy against a molecular virial).
 - **Proton transfer.** When a proton changes oxygen, Dynemol gives it the residue number of its new oxygen. For DWFF runs the continuation, run validation and production-input checks compare atom serial, type, residue name and fragment, not residue numbers, and every continuation keeps the original residue numbering (one OX and two HX per molecule, as in the card) with the final-frame coordinates; Dynemol reassigns protons to their nearest oxygen itself.
 
-### 5.8 Periodic frameworks (NVT)
-
-`prepare-framework` prepares a periodic covalent framework for NVT at a fixed cell (experimental or DFT). The cell in the structure file defines the solid: a layer with a vacuum gap along c, a stacked bulk (c is the stacking repeat, possibly with an in-plane offset), or a 3D framework. Organic frameworks stay in NVT: Dynemol's bonded routines add no virial, so the pressure of a bonded solid is not defined.
-
-```bash
-dynemol-agent prepare-framework cell.pdb --output COF1 --launcher run-dynemol.sh
-```
-
-The launcher (or `$DYNEMOL_AGENT_LAUNCHER`) is needed because the framework is relaxed in Dynemol before its final charges (step 5); `--recharge 0` skips that and runs no Dynemol.
-
-The structure comes in **one file** holding coordinates, elements and cell; anything missing stops preparation with a message saying what to add:
-
-| Format | Cell | Atoms | Refused when |
-|---|---|---|---|
-| PDB | `CRYST1` (a along x, b in the xy plane: the PDB convention) | ATOM/HETATM with elements in columns 77–78 | no `CRYST1`; an atom without an element |
-| CIF | `_cell_length_*`, `_cell_angle_*` | `_atom_site_fract_*`; symmetry operations applied | cell or site loop missing; partial occupancy or disorder |
-| XYZ | lattice vectors on lines 3–5: `T_a ax ay az`, `T_b …`, `T_c …` | `element x y z`, after the vectors | lines 3–5 not exactly `T_a`, `T_b`, `T_c` with three numbers each; atom count differs from line 1 |
-
-```
-72
-tb-dd-h: PBE0 geometry
-T_a   22.58861885     0.00000000     0.00000000
-T_b  -11.30484324    19.54195398     0.00000000
-T_c    0.00000000     0.00000000    30.00000000
-H     -0.32008763     5.20395021    15.14325810
-...
-```
-
-`T_a`, `T_b`, `T_c` are the lattice vectors a, b, c in Cartesian components (Å); in a hexagonal cell `T_b` has an x component. The order follows Dynemol's own `xyz.dat` (atom count, comment, cell, atoms). Molecular viewers do not read this layout; `sed '3,5d' cell.xyz` gives a standard XYZ for them.
-
-Atoms closer than 0.5 Å (duplicates) are refused. When the bond graph shows unusual coordination, the message says whether hydrogen atoms are missing or whether the coordinates do not match the cell orientation.
-
-Steps:
-
-1. **Cell.** Dynemol takes orthorhombic boxes only. The agent searches integer combinations of a, b and c (each coefficient within ±3) for the smallest cell whose three vectors are orthogonal within 0.1°; among equal volumes it prefers the longest shortest side, then keeping the original vectors. A rectangular cell is kept; a hexagonal layer becomes a × (a + 2b), twice the atoms; a centred-rectangular one a + b, a − b; a stack slipped by a/2 or a/3 becomes a two- or three-layer cell (c′ = 2c − a, 3c − a). An oblique lattice, or a stacking offset that does not fit within three layers, is refused. The cell is rotated onto x, y, z and the small residual skew of a nearly orthogonal choice is removed and reported.
-   - **Periodicity, from the structure.** An axis is non-periodic only when no bond crosses its boundary and the vacuum gap along it is longer than the cutoff (12 Å, or a longer explicit cutoff), so images could not interact; otherwise it is periodic. A layer in c = 30 Å gets `PBC = [ 1 , 1 , 0 ]`; an AA stack with c = 3.5 Å gets `[ 1 , 1 , 1 ]`. The console and `preparation.json` give the reason for each axis.
-   - **Cutoff, damping and replication.** Dynemol keeps no neighbour list (pairs are found every step by minimum image), so the only condition is cutoff ≤ L/2 − 0.05 Å on every periodic axis. Without `--cutoff`, the agent tries cutoffs from 12 Å down to a 10 Å floor (0.1 Å steps), takes those needing the fewest atoms, and among them the longest. Without `--damping-wolf`, the damping is 3/cutoff (α·Rc = 3). An explicit `--cutoff` replicates the cell as needed; `--supercell` takes one number per periodic axis and gets the longest cutoff it allows (at most 12 Å, refused below 10 Å). Examples for the tb-dd-h cell (22.589 × 39.084 Å in plane): monolayer 144 atoms, cutoff 11.2 Å, damping 0.268 Å⁻¹; AA stack with c = 3.5 Å: 6 layers (21 Å), 864 atoms, cutoff 10.4 Å, damping 0.288 Å⁻¹.
-   - **Coordinates.** Dynemol's convention (its barostat folds atoms into [−L/2, L/2)): the centre of a node is at the origin, periodic coordinates lie in [−L/2, L/2), and a non-periodic axis is cut in the middle of its vacuum gap and centred at 0. Forces do not depend on the origin, since every MM term uses the minimum image. If preparation fails, the converted cell is saved as `framework_cell.pdb` in the output directory for inspection.
-2. **Fragment.** Bonds are found on the periodic graph and atoms are grouped into symmetry classes (Weisfeiler–Lehman refinement). The framework is split into units at single bonds between a ring system and atoms outside it (aryl–imine, aryl–aryl …). Atoms joined to a ring system by a double bond in the cell's bond-order structure belong to that system, because an H cap cannot replace half of a double bond: in a β-ketoenamine (Tp-based COFs such as ATFG-COF) the ring's exocyclic C=O and C=CH stay with the ring, and the cut moves out to the C–N bond, with caps on N (–NH–NH₂). From the largest unit, whole units are added shell by shell; pendant groups (–C≡N …) and the chains next to an included ring (–CH=N–) come with it, so caps sit on chain atoms (–N=CH₂) and no ring loses a substituent. Growth stops when every class has an atom more than three bonds from every H cap. The fragment must be closed shell.
-3. **Charges and types.** The fragment's bond types are antechamber's own (bondtype, run when it converts the fragment), checked atom by atom: every atom's bond orders must add up to its valence. If any does not, the bond types come from connectivity instead, and a line says so (`bond_types` in the record): every atom gets the multiple bonds its valence needs (nitrile and carbonyl bonds first, then a Kekulé matching), with the double bonds of each cluster of fused six-membered rings chosen so that as many rings as possible alternate fully, which are marked aromatic (both rings of naphthalene, all four of triphenylene; anthracene's middle ring cannot alternate in any Kekulé structure). This fallback covers neutral closed-shell fragments of H, C, N, O, S and halogens; anything else (charged groups, nitro, hypervalent S, P, metals, radicals) stops preparation with an error. Boron stops preparation at the input, before any work, with a NOTE: GAFF2 has no boron atom type and AM1-BCC no B–O or B–C corrections, so boronate-ester and boroxine COFs need boron parameters from outside GAFF2, which the agent cannot use yet. Any other element outside H, C, N, O, F, P, S, Cl, Br, I stops it the same way. It was needed for 4pe-1p, where antechamber's bondtype made a phenyl ring quinoid with a C=N=C nitrogen typed `n1`, which parmchk2 could not parameterize. AM1-BCC charges are then built in steps with these bond types, because antechamber's `-c bcc` always re-perceives bond orders: sqm (AM1 Mulliken charges), am1bcc (BCC atom types only), atomtype (GAFF2), and the charges of equivalent atoms averaged, as antechamber does. On n3-cof this reproduces antechamber's `-c bcc` on every atom. parmchk2 then runs on the fragment. AM1 runs as a single point at the given geometry (`maxcyc=0`): a free gas-phase optimization of a capped fragment can leave the conformation that the lattice holds (it twisted the azine of n3-cof by 90° and its triazine–phenyl bonds by 36°, changing the imine carbon charge by 0.06 e), so the geometry is relaxed in the periodic framework instead (step 5). Types and charges go to the cell by class: each class gets the mean charge of its fragment atoms more than *s* bonds from every cap, and its most common type (mixed types are reported and then checked, step 4). GAFF2's paired types (ce/cf, cc/cd, ne/nf, nc/nd) encode bond order: a double bond joins an e-like and an f-like atom, a single bond two of the same letter. They are then set per atom from the cell's own bond orders (the same connectivity rule as the fragment's), walking each conjugated chain and changing letter across a double bond. One type per class would be wrong wherever a double bond joins two equivalent atoms: the six C=C of the 4pe-1p tetraphenylethylene cores would all have become ce-ce, a conjugated single bond. The cell is neutralized by a uniform shift.
-   - **Charge convergence.** The sum of the class charges over the cell before neutralizing, the *residual*, measures how much the caps still bias the charges. Each fragment is tried at every averaging shell *s* it supports (every class keeps an atom more than *s* bonds from every cap), starting at *s* = 3, with no new AM1-BCC run. While the residual exceeds 0.001 e/atom, a fragment one shell larger is cut and charged. The first level within the limit is used; after four fragments, or when a fragment would exceed 400 atoms, the level with the smallest residual is used and a warning is printed. Each fragment runs in `amber/fragment_NN`, the chosen one is copied to `amber/fragment*.{mol2,json}`, and every level is in `preparation.json` (`charge_convergence`). Frameworks whose caps sit on imine or azine chains converge at once (residuals 0.0001–0.0004 e/atom for the COFs tested); ring–ring frameworks such as CTF-1 (0.0045 e/atom at *s* = 3) need larger fragments.
-4. **Topology.** `amber/periodic.mol2` holds every bond, including those across the boundary; tleap with `set COF box` gives the prmtop (its long-bond warnings for the crossing bonds are expected). `export_dynemol` writes `input.prm` (with `FF-sets 2 2.0 1.2`, the GAFF2 1–4 rules) and `COF.psf`; `input.pdb` uses the GAFF2 types as atom names.
-   - **Consistency checks**, all in `preparation.json` under `checks`:
-     - *Bond types.* Every bond of the cell must have a (class, type) pair that occurs among the fragment's interior bonds (both atoms beyond the cap shell). GAFF2's paired types (`ce`/`cf`, `cc`/`cd`, `ne`/`nf`, `nc`/`nd`) encode single and double bonds, so the per-class majority type is only safe when this holds; otherwise preparation stops.
-     - *Bond lengths.* GAFF2 equilibrium lengths from the prmtop are compared with the reference geometry, per class pair; a difference above 0.03 Å is reported as a warning. A wrong bond-order type typically shows as about 0.1 Å.
-     - *Estimated terms.* Terms that parmchk2 estimated by analogy with a penalty score above 100 and that the cell actually uses are listed, worst first (the console shows six). They are not an error, but they mark the parameters, often aryl–imine torsions, that set ring rotations and are worth checking against DFT scans.
-5. **Relaxation and recharge** (`--recharge N`, default 1). The framework, with the first charges, is minimized in Dynemol at the fixed cell: NVT with a 0 K Berendsen bath (velocity scaling by √(1 − dt/τ) each step, a friction), atomic thermostat, dt 0.5 fs, in 2 ps chunks; τ is 0.1 ps in the first chunk and 0.5 ps afterwards (the friction is 1/(2τ): strong at first to drain the displacement and the stiff modes, then near critical damping for soft collective modes such as a rippling sheet, which are overdamped and slow at 0.1 ps); each chunk after the first continues exactly from the previous one (Dynemol's binary coordinates and its velocities, as in thermalization), so the cuts serve only the stopping test and add no restart noise. The first chunk starts at rest from the structure displaced at random (Gaussian, 0.02 Å per component, no net shift, seeded from `--seed` and recorded): damped dynamics from rest cannot leave a symmetric saddle point, so an exactly planar layer would otherwise stay planar whether or not planar is a minimum. A torsion change that stays near zero then shows that the input conformation is the minimum. It stops after at least two chunks, as soon as either the potential energy changes by less than 0.01 meV/atom over a chunk, or the local geometry the charges depend on has settled over a chunk: no bond length changed by 0.002 Å, no bond angle by 0.5°, no heavy-atom torsion by 4° (`stopped_by` records which). Conjugation, and with it the AM1-BCC charges, follows a torsion roughly as sin²θ, so 4° moves charges by about 0.0003 e even for a linkage whose full twist changes them by 0.06 e; in ab-cof the linkage torsions keep changing by 3–4° per chunk while the sheet bends. The second rule matters for large monolayers, which can keep bending slowly for many chunks: a long-wavelength ripple lowers the energy a little and leaves the charges alone (in the frameworks tested the recharge changed no charge by more than 0.014 e), and it is left to thermalization. After ten chunks it stops with a warning; a bond longer than 1.5 × its input length stops preparation. The chosen fragment is then cut again from the relaxed framework (same atoms, caps placed again) and charged by one AM1-BCC single point, transferred at the same shell. GAFF2 types must not change (otherwise preparation stops); a residual above 0.001 e/atom is reported. The final inputs use the relaxed geometry, the new charges and the same bonded parameters; bond lengths (step 4) are then checked against the relaxed geometry. With N > 1 the pass repeats (relax with the new charges, recharge) until no charge changes by 0.001 e. Each pass runs in `anneal_NN/` (chunks `chunk_NN/`) and `amber/recharge_NN/`; `preparation.json` records the chunks and energies (`annealing`) and, per pass, the residual, the largest and rms charge change, and the largest change from the input of a heavy-atom torsion (dihedrals through a nearly linear group such as a nitrile are skipped, being undefined) and of a ring plane (`recharge`). The ring tilt is the clearer sign of a conformational change in a framework: in COF-CN one cyano-phenyl ring in three turned by 78° about its N–aryl bond. Two notes follow the passes. The heavy-atom bond lengths are compared with the input (`geometry_change`, rms and largest, printed as `input geometry: ...`): a DFT-relaxed input changes by about 0.01 Å rms, and above 0.03 Å a NOTE says the input may not be relaxed (tzba, taken from a CIF, changed by 0.08 Å, its aryl–C(imine) bonds from 1.36 to 1.48 Å). If the last pass changed a charge by more than 0.02 e, a NOTE suggests one more `--recharge` pass, since the last annealing ran with the earlier charges.
-6. **Card and velocities.** NVT (no `pressure_relaxation_time`), Berendsen τ_T 0.1 ps, dt 0.2 fs, 2 ps. One molecule of many atoms, so Dynemol uses the atomic thermostat. `velocity_MM.inpt` holds Maxwell–Boltzmann velocities (m/s) at the target temperature, with no net momentum and scaled to exactly T over 3N − 3 degrees of freedom, and the card sets `read_velocities = true`. Without them Dynemol starts from rest, and the copies of the primitive cell in a supercell then move in lockstep, so the supercell adds no independent atoms. The seed is printed and recorded; `--seed` reproduces a set.
-
-#### Relaxation and thermalization of frameworks
-
-`run-all --output COF1` on a directory prepared by `prepare-framework` (`kind: framework` in `preparation.json`) follows the NVT route; `relax` and `thermalize` with that `--output` do the same phases one at a time. `relax-internal-T` and `production-check` do not apply. All segments use the atomic Berendsen thermostat, dt 0.2 fs and τ_T 0.1 ps, which are also the production settings.
-
-| Phase | What runs |
-|---|---|
-| relax | 2 ps NVT from `input.pdb` and the Maxwell–Boltzmann velocities (`relaxation/stage_01_relax`); absorbs the first relaxation from the reference geometry, not screened |
-| pilot | 20 ps (`thermalization/stage_00_pilot`) |
-| extensions | 10 ps each, until the trailing 20 ps window passes; budget 120 ps including the pilot |
-| production check | 10 ps, screened on its own 10 ps window; if it fails, one more 10 ps check continues from it (`production_check_02`) |
-| production input | written from the passed check: NVT card, final coordinates, `velocity_MM.inpt`, force field |
-
-Screening reads `ancillary.trunk/nuclear_dyn.dat` (Dynemol writes `thermodynamics.dat` only with a barostat), in five equal blocks over the window:
-
-| Quantity | Requirement |
-|---|---|
-| Temperature | \|mean − T\| ≤ 5 K, 2 SE ≤ 5 K, drift ≤ 5 K |
-| Potential energy | 2 SE ≤ 1 meV/atom, drift ≤ 1 meV/atom |
-
-A drift over its limit passes if it lies within 2σ of its noise and below 3 × the limit, as for liquids. Pressure, density and internal temperature are not screened: the cell is fixed and the thermostat is atomic.
-
-Every segment is validated before it is screened:
-- Dynemol's run checks (as for liquids);
-- total energy equal to kinetic + potential in `nuclear_dyn.dat`;
-- the reported temperature equal to the one reconstructed from the kinetic energy with `atomic_dof − conserved_dof` (within 0.1 K), which also catches a Dynemol build and an agent that count degrees of freedom differently;
-- bond integrity: every bond of the prepared structure shorter than 1.5 × its prepared length in the final frame. A broken bond stops the run with an error, since continuing would thermalize a different molecule.
-
-**Comparing potential energies between runs.** The absolute potential energy depends on the cutoff and the Wolf damping, through the Wolf self-energy term −(erfc(αR_c)/2R_c + α/√π)·Σq², a constant for given settings. Compare potential energies only between runs with the same cutoff and damping. For tb-dd-h (mean q² = 0.076 e²) the term is −164.7 meV/atom at 11.2 Å and α = 0.268 Å⁻¹, and −153.6 meV/atom at 12 Å and α = 0.25 Å⁻¹; the 144- and 288-atom monolayers differ by +10.5 meV/atom in E pot for this reason alone. The screening is not affected, since it only compares segments of one run.
-
-
-## 6. Preliminary relaxation
+## 6. Liquids: preliminary relaxation
 
 `python3 -m dynemol_agent.liquid_workflow relax --output RUN` verifies the preparation hashes and executes four sequential stages with a Berendsen thermostat/barostat. The prescribed settings are specific to this prototype and are not universal optimum couplings.
 
@@ -453,7 +402,7 @@ In inter (molecular) barostat mode the pressure is built from the molecular viri
 
 The revised `barostat.f` translates each non-DWFF molecule rigidly in inter mode (centre of mass computed with minimum-image unwrapping relative to the molecule's first atom; atoms rebuilt from unwrapped positions before wrapping into the new box) and keeps atomic scaling in intra mode and for DWFF molecules. It also stops with an explicit error when the scaling factor would be nonpositive instead of producing NaN. With it, Test 43 never exceeded 251 K internal during relaxation and reached a density of 1.110 g/cm³ by `stage_04` (Test 42: 1.075). Use an engine build that includes this change for liquid preparation.
 
-## 7. Thermalization
+## 7. Liquids: thermalization
 
 ### 7.1 Procedure
 
@@ -553,7 +502,7 @@ Before writing, the agent checks that the last frame is the last integration ste
 
 Nothing is written if thermalization stopped on its budget, the check failed, or the check was skipped (`--no-production-check`); the reason is printed and thermalization itself still completes. `liquid_workflow production-input --output RUN` writes the directory again (for example after deleting it); it never overwrites an existing one.
 
-## 8. Physical and statistical assessment
+## 8. Liquids: physical and statistical assessment
 
 ### 8.1 Kinetic temperature and equipartition
 
@@ -594,9 +543,297 @@ python3 -m dynemol_agent.visualization "$RUN/thermalization" --format png
 
 The input is a directory containing `workflow_history.json`, not an arbitrary simulation parent. Figures are saved under its `analysis/` subdirectory; rerunning may replace figures of the same name. Completed stages are plotted with cumulative time and stage boundaries. Missing data may be omitted with warnings. The raw nuclear and thermodynamic logs may have different sample grids; respect those grids. Thermal reconstruction requires verified metadata.
 
-## 10. Inputs, outputs and restart semantics
+## 10. Periodic frameworks (COFs)
 
-The standard liquid directory is organized as follows (selected files, not exhaustive):
+This chapter covers covalent organic frameworks and other periodic covalent solids. It is self-contained: the framework route shares the launcher, the Dynemol checkpoint interface and the error format with liquids, and nothing else. It runs NVT only, uses the atomic thermostat, and screens temperature and potential energy.
+
+### 10.1 Scope and the route at a glance
+
+`prepare-framework` takes one unit cell (a layer with vacuum along c, an AA or slipped stack, or a 3D framework) and writes a Dynemol NVT input at that fixed cell, with GAFF2 parameters and AM1-BCC charges. The cell is kept as given (experimental or DFT), because Dynemol's bonded routines add no virial and the pressure of a bonded solid is not defined; a barostat is never used.
+
+```mermaid
+flowchart TD
+    S[Unit cell: PDB, CIF or XYZ] --> C[Orthorhombic cell, periodicity, cutoff, supercell]
+    C --> F[Capped gas-phase fragment, symmetry classes]
+    F --> Q[AM1-BCC single point at the input geometry]
+    Q --> T[Types and charges to the cell by class, checks]
+    T --> A[Dynemol annealing at 0 K, fixed cell]
+    A --> R[Recharge at the relaxed geometry]
+    R -->|--recharge N| A
+    R --> W[card.inpt, input.pdb, velocities, preparation.json]
+    W --> M[run-all: 2 ps relax, 20 ps pilot, 10 ps extensions, production check]
+```
+
+Supported: neutral closed-shell frameworks of H, C, N, O, F, P, S, Cl, Br and I whose cell has an orthorhombic supercell (§10.4). Tested on imine, azine, triazine (CTF), β-ketoenamine, nitrile and biaryl linkages, fused aromatic rings, monolayers and stacks (§10.13). Not supported: boron (boronate esters, boroxines), metals, charged frameworks, and oblique cells (§10.14).
+
+### 10.2 Command and options
+
+```bash
+dynemol-agent prepare-framework CELL --output RUN [--recharge 2] [--launcher run-dynemol.sh]
+dynemol-agent run-all --output RUN --launcher run-dynemol.sh      # NVT relaxation and thermalization (§10.11)
+```
+
+| Option | Meaning / default |
+|---|---|
+| `CELL` | Required unit cell in one file: PDB with `CRYST1`, CIF, or XYZ with `T_a`/`T_b`/`T_c` lines (§10.3) |
+| `--output` | Required new directory |
+| `--recharge N` | Relax-and-recharge passes (§10.8); 1. `0`: charges at the input geometry and no Dynemol run |
+| `--launcher` | Dynemol launcher script for the annealing; default `$DYNEMOL_AGENT_LAUNCHER`. Not needed with `--recharge 0` |
+| `--supercell N …` | Replication of the orthorhombic cell, one number per periodic axis; default: fewest atoms for a 10–12 Å cutoff |
+| `--cutoff` | Å; default: the longest the box allows, at most 12 Å; the cell is replicated below 10 Å |
+| `--damping-wolf` | Wolf damping α in 1/Å; default 3/cutoff (α·R_c = 3) |
+| `--temperature` | K; 300 (card target and Maxwell–Boltzmann velocities) |
+| `--seed` | Seed of the velocities and of the annealing displacement; printed and recorded |
+| `--residue` | Residue name of the framework; `COF` |
+| `--debug` | Python traceback for expected failures |
+
+The required programs are antechamber, am1bcc, atomtype, parmchk2 and tleap (AmberTools), and Dynemol unless `--recharge 0`. Unsupported elements stop the command before any of them is looked for (§10.3).
+
+### 10.3 The input structure
+
+The structure comes in **one file** holding coordinates, elements and cell; anything missing stops preparation with a message saying what to add:
+
+| Format | Cell | Atoms | Refused when |
+|---|---|---|---|
+| PDB | `CRYST1` (a along x, b in the xy plane: the PDB convention) | ATOM/HETATM with elements in columns 77–78 | no `CRYST1`; an atom without an element |
+| CIF | `_cell_length_*`, `_cell_angle_*` | `_atom_site_fract_*`; symmetry operations applied | cell or site loop missing; partial occupancy or disorder |
+| XYZ | lattice vectors on lines 3–5: `T_a ax ay az`, `T_b …`, `T_c …` | `element x y z`, after the vectors | lines 3–5 not exactly `T_a`, `T_b`, `T_c` with three numbers each; atom count differs from line 1 |
+
+```
+72
+tb-dd-h: PBE0 geometry
+T_a   22.58861885     0.00000000     0.00000000
+T_b  -11.30484324    19.54195398     0.00000000
+T_c    0.00000000     0.00000000    30.00000000
+H     -0.32008763     5.20395021    15.14325810
+...
+```
+
+`T_a`, `T_b`, `T_c` are the lattice vectors a, b, c in Cartesian components (Å); in a hexagonal cell `T_b` has an x component. The order follows Dynemol's own `xyz.dat` (atom count, comment, cell, atoms). Molecular viewers do not read this layout; `sed '3,5d' cell.xyz` gives a standard XYZ for them. Bonds are always found from the coordinates: `CONECT` records and CIF bond loops are ignored.
+
+Checks on reading:
+
+- **Elements.** Only H, C, N, O, F, P, S, Cl, Br and I (GAFF2 atom types with AM1-BCC corrections). Boron stops at once with a NOTE: GAFF2 has no boron type, AM1-BCC no B–O or B–C corrections, and antechamber cannot assign bond types around boron, so boronate-ester and boroxine COFs need parameters from outside GAFF2, which the agent cannot use yet. Any other element is refused the same way.
+- **Duplicates.** Atoms closer than 0.5 Å are refused.
+- **Coordination.** When the bond graph shows unusual coordination, the message says whether hydrogen atoms are missing or whether the coordinates do not match the cell orientation.
+
+#### Preparing a good input
+
+Most problems found with real structures came from the structure file, not from the agent:
+
+- **Use the CIF or the DFT output, not a converted PDB.** A PDB written by Open Babel from a CIF can lose the bonds that cross the cell boundary, label boundary atoms as water (`HOH`), or duplicate atoms there (CC-TAPH-COF). The agent reads CIF directly.
+- **Check that every hydrogen is present.** CIFs drawn in Materials Studio often omit the H on N or O. Without them a structure can still be valence-complete in another, wrong form, and then no check fails: ATFG-COF (Tp + hydrazine) without its N–H is a closed-shell C=C–N=N–C=C azo structure. Count the H against the formula of the tautomer you intend (keto-enamine or enol-imine for Tp COFs).
+- **Prefer a relaxed geometry.** An idealized CIF (all aromatic C–C 1.40 Å, C–H 1.14 Å) works, but the annealing has to remove its strain; the agent then reports it (§10.8) and a second recharge pass is advisable.
+- **Monolayer or stack.** A single layer in c ≈ 30 Å is a non-periodic z axis and a small box; the stacked cell is a 3D-periodic bulk. They are different physical systems (isolated sheet against bulk solid). For CTF-2 they gave the same local geometry and charges within 0.001 e; for imine COFs the stacking may restrain ring rotations that the monolayer leaves free.
+- **For DFT, relax the primitive cell**, not the agent's supercell: the supercell only exists because Dynemol needs an orthorhombic box larger than twice the cutoff. Use dispersion (e.g. PBE-D3) for stacks. A stack whose c vector tilts into a slipped arrangement needs an orthorhombic supercell, which exists only when the offset repeats within three layers; relax lengths and positions at fixed angles if only a relaxed AA stack is wanted.
+
+### 10.4 Cell, periodicity and cutoff
+
+- **Orthorhombic cell.** Dynemol takes orthorhombic boxes only. The agent searches integer combinations of a, b and c (each coefficient within ±3) for the smallest cell whose three vectors are orthogonal within 0.1°; among equal volumes it prefers the longest shortest side, then keeping the original vectors. A rectangular cell is kept; a hexagonal layer becomes a × (a + 2b), twice the atoms; a centred-rectangular one a + b, a − b; a stack slipped by a/2 or a/3 becomes a two- or three-layer cell (c′ = 2c − a, 3c − a). An oblique lattice, or a stacking offset that does not fit within three layers, is refused. The cell is rotated onto x, y, z and the small residual skew of a nearly orthogonal choice is removed and reported.
+- **Periodicity, from the structure.** An axis is non-periodic only when no bond crosses its boundary and the vacuum gap along it is longer than the cutoff (12 Å, or a longer explicit cutoff), so images could not interact; otherwise it is periodic. A layer in c = 30 Å gets `PBC = [ 1 , 1 , 0 ]`; an AA stack with c = 3.5 Å gets `[ 1 , 1 , 1 ]`. The console and `preparation.json` give the reason for each axis.
+- **Cutoff, damping and replication.** Dynemol keeps no neighbour list (pairs are found every step by minimum image), so the only condition is cutoff ≤ L/2 − 0.05 Å on every periodic axis. Without `--cutoff`, the agent tries cutoffs from 12 Å down to a 10 Å floor (0.1 Å steps), takes those needing the fewest atoms, and among them the longest. Without `--damping-wolf`, the damping is 3/cutoff. An explicit `--cutoff` replicates the cell as needed; `--supercell` takes one number per periodic axis and gets the longest cutoff it allows (at most 12 Å, refused below 10 Å).
+
+| Cell (input) | Orthorhombic cell | Supercell | Atoms | Cutoff |
+|---|---|---|---|---|
+| tb-dd-h monolayer, 22.589 Å hexagonal | 22.589 × 39.084 Å | 1×1 | 144 | 11.2 Å |
+| tb-dd-h AA stack, c = 3.5 Å | same | 1×1×6 | 864 | 10.4 Å |
+| CTF-2 monolayer, 18.36 Å hexagonal, c = 30 Å | 18.36 × 31.80 Å | 2×1 | 240 | 12.0 Å |
+| CTF-2 AA stack, c = 3.36 Å | 18.36 × 31.80 × 3.36 Å | 2×1×6 | 1440 | 10.0 Å |
+
+- **Coordinates.** Dynemol's convention (its barostat folds atoms into [−L/2, L/2)): the centre of a node is at the origin, periodic coordinates lie in [−L/2, L/2), and a non-periodic axis is cut in the middle of its vacuum gap and centred at 0. Forces do not depend on the origin, since every MM term uses the minimum image. If preparation fails, the converted cell is saved as `framework_cell.pdb` in the output directory for inspection.
+
+### 10.5 Fragment
+
+Charges come from a capped gas-phase fragment cut from the periodic framework.
+
+1. **Bonds and classes.** Bonds are found on the periodic graph and atoms are grouped into symmetry classes (Weisfeiler–Lehman refinement).
+2. **Units.** The framework is split into units at single bonds between a ring system and atoms outside it (aryl–imine, aryl–aryl …). Atoms joined to a ring system by a double bond in the cell's bond-order structure belong to that system, because an H cap cannot replace half of a double bond: in a β-ketoenamine (Tp-based COFs such as ATFG-COF) the ring's exocyclic C=O and C=CH stay with the ring, and the cut moves out to the C–N bond, with caps on N (–NH–NH₂).
+3. **Growth.** From the largest unit, whole units are added shell by shell; pendant groups (–C≡N …) and the chains next to an included ring (–CH=N–) come with it, so caps sit on chain atoms (–N=CH₂) and no ring loses a substituent. Growth stops when every class has an atom more than three bonds from every H cap.
+4. **Closed shell.** The fragment must be a neutral closed-shell molecule.
+
+### 10.6 Bond types, atom types and charges
+
+**Bond types.** GAFF2 atom types depend on bond orders, so they must be right. The fragment's bond types are antechamber's own (bondtype, run when it converts the fragment), checked atom by atom: every atom's bond orders must add up to its valence. If any does not, the bond types come from connectivity instead, and a line says so (`bond_types` in the record):
+
+- every atom gets the multiple bonds its valence needs: an atom with one partner left first (nitrile N, carbonyl O), then triple bonds (an alkyne carbon with its alkyne partner: Ph–C≡C–Ph, not Ph=C=C=Ph), then cumulated centres (allene, CO₂), then a Kekulé matching;
+- in each cluster of fused six-membered rings, the double bonds are chosen so that as many rings as possible alternate fully, and those rings are marked aromatic (both rings of naphthalene, all four of triphenylene; anthracene's middle ring cannot alternate in any Kekulé structure);
+- this covers neutral closed-shell fragments of H, C, N, O, S and halogens; anything else (charged groups, nitro, hypervalent S, P, metals, radicals) stops preparation with an error.
+
+The fallback was needed for 4pe-1p, where antechamber's bondtype made a phenyl ring quinoid with a C=N=C nitrogen typed `n1`, which parmchk2 could not parameterize.
+
+**AM1-BCC charges.** They are built in steps with these bond types, because antechamber's `-c bcc` always re-perceives bond orders: sqm (AM1 Mulliken charges), am1bcc (BCC atom types only), atomtype (GAFF2), and the charges of equivalent atoms averaged, as antechamber does. On n3-cof this reproduces antechamber's `-c bcc` on every atom. parmchk2 then runs on the fragment. AM1 runs as a single point at the given geometry (`maxcyc=0`): a free gas-phase optimization of a capped fragment can leave the conformation that the lattice holds (it twisted the azine of n3-cof by 90° and its triazine–phenyl bonds by 36°, changing the imine carbon charge by 0.06 e), so the geometry is relaxed in the periodic framework instead (§10.8).
+
+**Transfer to the cell.** Types and charges go to the cell by class: each class gets the mean charge of its fragment atoms more than *s* bonds from every cap, and its most common type (mixed types are reported and then checked, §10.7). GAFF2's paired types (ce/cf, cc/cd, ne/nf, nc/nd) encode bond order: a double bond joins an e-like and an f-like atom, a single bond two of the same letter. They are then set per atom from the cell's own bond orders (the same connectivity rule as the fragment's), walking each conjugated chain and changing letter across a double bond. One type per class would be wrong wherever a double bond joins two equivalent atoms: the six C=C of the 4pe-1p tetraphenylethylene cores would all have become ce-ce, a conjugated single bond. The cell is neutralized by a uniform shift.
+
+**Charge convergence.** The sum of the class charges over the cell before neutralizing, the *residual*, measures how much the caps still bias the charges. Each fragment is tried at every averaging shell *s* it supports (every class keeps an atom more than *s* bonds from every cap), starting at *s* = 3, with no new AM1-BCC run. While the residual exceeds 0.001 e/atom, a fragment one shell larger is cut and charged. The first level within the limit is used; after four fragments, or when a fragment would exceed 400 atoms, the level with the smallest residual is used and a warning is printed. Each fragment runs in `amber/fragment_NN`, the chosen one is copied to `amber/fragment*.{mol2,json}`, and every level is in `preparation.json` (`charge_convergence`).
+
+| Framework | Residual at *s* = 3 | Converged at |
+|---|---|---|
+| imine and azine COFs (n3-cof, tapb, tzba, ab-cof) | 0.0001–0.0004 e/atom | *s* = 3 |
+| CTF-2, t-cof | 0.0028, 0.0017 e/atom | *s* = 4, same fragment |
+| ATFG-COF (β-ketoenamine) | 0.0058 e/atom | second fragment, 246 atoms |
+
+### 10.7 Topology and consistency checks
+
+`amber/periodic.mol2` holds every bond, including those across the boundary; tleap with `set COF box` gives the prmtop (its long-bond warnings for the crossing bonds are expected). `export_dynemol` writes `input.prm` (with `FF-sets 2 2.0 1.2`, the GAFF2 1–4 rules) and `COF.psf`; `input.pdb` uses the GAFF2 types as atom names.
+
+The checks, all in `preparation.json` under `checks`:
+
+- **Bond types.** Every bond of the cell must have a (class, type) pair that occurs among the fragment's interior bonds (both atoms beyond the cap shell). Otherwise preparation stops.
+- **Bond lengths.** GAFF2 equilibrium lengths from the prmtop are compared with the relaxed geometry, per class pair; a difference above 0.03 Å is reported as a warning. A wrong bond-order type typically shows as about 0.1 Å. A smaller excess on many bonds of one kind can mean the cell holds them stretched (ATFG-COF's N–N, 0.035 Å, at the Materials Studio cell).
+- **Estimated terms.** Terms that parmchk2 estimated by analogy with a penalty score above 100 and that the cell actually uses are listed, worst first (the console shows six). They are not an error, but they mark the parameters that set ring rotations and are worth checking against DFT scans: in every imine framework tested, the estimated N-aryl torsion (`ca-cf-ne-ca`, `ca-ce-nf-ca`) let the rings twist by 45–90° (§10.14).
+
+### 10.8 Relaxation and recharge (`--recharge N`)
+
+The first charges belong to the input geometry. The framework, with these charges, is relaxed in Dynemol at the fixed cell, and the charges are computed again at the relaxed geometry.
+
+**Annealing.**
+
+| Setting | Value | Why |
+|---|---|---|
+| Ensemble | NVT, 0 K Berendsen bath, atomic thermostat | velocity scaling by √(1 − dt/τ) each step: a friction 1/(2τ) |
+| Time step | 0.5 fs | |
+| Chunks | 2 ps | the stopping test runs between chunks |
+| τ | 0.1 ps in the first chunk, 0.5 ps afterwards | strong at first to drain the displacement and the stiff modes, then near critical damping for soft collective modes (a rippling sheet), which are overdamped and slow at 0.1 ps |
+| Start | at rest, displaced at random (Gaussian, 0.02 Å per component, no net shift, seeded and recorded) | damped dynamics from rest cannot leave a symmetric saddle point, so an exactly planar layer would otherwise stay planar whether or not planar is a minimum |
+| Continuation | each chunk continues exactly from the previous one (binary coordinates and velocities) | the cuts add no restart noise |
+
+It stops after at least two chunks, as soon as either the potential energy changes by less than 0.01 meV/atom over a chunk, or the local geometry the charges depend on has settled over a chunk: no bond length changed by 0.002 Å, no bond angle by 0.5°, no heavy-atom torsion by 4° (`stopped_by` records which). Conjugation, and with it the AM1-BCC charges, follows a torsion roughly as sin²θ, so 4° moves charges by about 0.0003 e even for a linkage whose full twist changes them by 0.06 e. The second rule matters for large sheets, which can keep bending slowly for many chunks: a long-wavelength ripple lowers the energy a little and leaves the charges alone, and it is left to thermalization. After ten chunks it stops with a warning; a bond longer than 1.5 × its input length stops preparation.
+
+**Recharge.** The chosen fragment is cut again from the relaxed framework (same atoms, caps placed again) and charged by one AM1-BCC single point, transferred at the same shell. GAFF2 types must not change (otherwise preparation stops); a residual above 0.001 e/atom is reported. The final inputs use the relaxed geometry, the new charges and the same bonded parameters. With N > 1 the pass repeats (relax with the new charges, recharge) until no charge changes by 0.001 e.
+
+**Reports.** Per pass, `preparation.json` (`recharge`) records the residual, the largest and rms charge change, and the largest change from the input of a heavy-atom torsion (dihedrals through a nearly linear group such as a nitrile are skipped, being undefined) and of a ring plane. The ring tilt is the clearer sign of a conformational change: in COF-CN one cyano-phenyl ring in three turned by 78° about its N–aryl bond. Two notes follow the passes:
+
+- **Input geometry.** The heavy-atom bond lengths are compared with the input (`geometry_change`, printed as `input geometry: ...`). A DFT-relaxed input changes by about 0.01–0.02 Å rms; above 0.03 Å a NOTE says the input may not be relaxed (tzba, from a CIF, changed by 0.08 Å, its aryl–C(imine) bonds from 1.36 to 1.48 Å).
+- **Another pass.** If the last pass changed a charge by more than 0.02 e, a NOTE suggests one more `--recharge` pass, since the last annealing ran with the earlier charges. For tzba the second pass changed no charge by more than 0.001 e.
+
+**Energies across passes.** Each pass starts from a displaced structure, and the displacement alone adds about 10 meV/atom, which the annealing then removes. A second pass that reports about −10 meV/atom with torsions moving by under 1° has therefore not relaxed further. The energy relaxed in pass 1 includes the same contribution.
+
+### 10.9 Card and velocities
+
+The card is NVT (no `pressure_relaxation_time`), Berendsen τ_T 0.1 ps, dt 0.2 fs, 2 ps; one molecule of many atoms, so Dynemol uses the atomic thermostat. `velocity_MM.inpt` holds Maxwell–Boltzmann velocities (m/s) at the target temperature, with no net momentum and scaled to exactly T over 3N − 3 degrees of freedom, and the card sets `read_velocities = true`. Without them Dynemol starts from rest, and the copies of the primitive cell in a supercell then move in lockstep, so the supercell adds no independent atoms. The seed is printed and recorded; `--seed` reproduces a set.
+
+### 10.10 Reading the console and the record
+
+A run with two recharge passes (CTF-2 monolayer):
+
+```
+    electrostatics     Wolf, cutoff 12 A, damping 0.25 1/A (alpha*Rc 3, erfc 2.2e-05)
+    fragment 1: 96 atoms (C56 H34 N6), 4 H caps; AM1-BCC ...
+    charges, shell > 3: residual -0.00285 e/atom
+    charges, shell > 4: residual -0.00070 e/atom  (within the limit)
+    anneal 1: ... 5 chunk(s), E pot -23.873 meV/atom, last chunk -0.0117 meV/atom; local geometry over the
+              last chunk: bonds 0.0010 A, angles 0.11 deg, torsions 1.11 deg; settled (local geometry)
+    recharge 1: residual -0.00073 e/atom; charge change max 0.0090 e, rms 0.0050 e; largest change from the
+                input: torsion 9.3 deg, ring tilt 12.7 deg
+    anneal 2: ... 2 chunk(s), E pot -9.709 meV/atom ...; settled (energy)
+    recharge 2: ... charge change max 0.0005 e, rms 0.0003 e ...
+    input geometry: heavy-atom bonds changed by rms 0.017 A (largest 0.024 A) on relaxing
+    cell               60 atoms, a 18.360 b 18.360 c 30.000 A, alpha 90.00 beta 90.00 gamma 120.00
+    box                36.720 x 31.800 x 30.000 A, supercell 2x1x1, 240 atoms, PBC [1, 1, 0]
+    bond types         every cell bond type pair occurs in the fragment interior
+    bond lengths       GAFF2 r0 vs relaxed: largest |r0 - r| 0.020 A (0 above 0.03 A)
+    estimated terms    3 parmchk2 term(s) with penalty > 100 (worst first; all in the record): ...
+```
+
+What to look at, in order:
+
+| Line | Healthy | Look closer when |
+|---|---|---|
+| `charges, shell` | within the limit | the limit is not reached (warning); see the residuals per level |
+| `bond types` (record) | `antechamber` | `connectivity`: check the fragment's bond orders in `fragment_bcc.mol2` |
+| `anneal` | settled in 2–9 chunks | ten chunks; a bond stretch stop |
+| `recharge`, charge change | below 0.02 e, and 0.001 e in the last pass | above 0.02 e: run another pass |
+| `recharge`, torsion / ring tilt | a few degrees to ~20° | tens of degrees: a ring rotated or flipped; compare with DFT (§10.14) |
+| `input geometry` | 0.01–0.02 Å rms | above 0.03 Å: an unrelaxed input |
+| `bond lengths` | no line above 0.03 Å | a warning: a wrong bond type (~0.1 Å) or a strained cell |
+| `estimated terms` | listed for review | N-aryl and ring–ring torsions with high penalties |
+
+### 10.11 Relaxation and thermalization of frameworks
+
+`run-all --output RUN` on a directory prepared by `prepare-framework` (`kind: framework` in `preparation.json`) follows the NVT route; `relax` and `thermalize` with that `--output` do the same phases one at a time. `relax-internal-T` and `production-check` do not apply. All segments use the atomic Berendsen thermostat, dt 0.2 fs and τ_T 0.1 ps, which are also the production settings.
+
+| Phase | What runs |
+|---|---|
+| relax | 2 ps NVT from `input.pdb` and the Maxwell–Boltzmann velocities (`relaxation/stage_01_relax`); absorbs the first relaxation from the reference geometry, not screened |
+| pilot | 20 ps (`thermalization/stage_00_pilot`) |
+| extensions | 10 ps each, until the trailing 20 ps window passes; budget 120 ps including the pilot |
+| production check | 10 ps, screened on its own 10 ps window; if it fails, one more 10 ps check continues from it (`production_check_02`) |
+| production input | written from the passed check: NVT card, final coordinates, `velocity_MM.inpt`, force field |
+
+Screening reads `ancillary.trunk/nuclear_dyn.dat` (Dynemol writes `thermodynamics.dat` only with a barostat), in five equal blocks over the window:
+
+| Quantity | Requirement |
+|---|---|
+| Temperature | \|mean − T\| ≤ 5 K, 2 SE ≤ 5 K, drift ≤ 5 K |
+| Potential energy | 2 SE ≤ 1 meV/atom, drift ≤ 1 meV/atom |
+
+A drift over its limit passes if it lies within 2σ of its noise and below 3 × the limit, as for liquids. Pressure, density and internal temperature are not screened: the cell is fixed and the thermostat is atomic.
+
+Every segment is validated before it is screened:
+
+- Dynemol's run checks (as for liquids);
+- total energy equal to kinetic + potential in `nuclear_dyn.dat`;
+- the reported temperature equal to the one reconstructed from the kinetic energy with `atomic_dof − conserved_dof` (within 0.1 K), which also catches a Dynemol build and an agent that count degrees of freedom differently;
+- bond integrity: every bond of the prepared structure shorter than 1.5 × its prepared length in the final frame. A broken bond stops the run with an error, since continuing would thermalize a different molecule.
+
+**Comparing potential energies between runs.** The absolute potential energy depends on the cutoff and the Wolf damping, through the Wolf self-energy term −(erfc(αR_c)/2R_c + α/√π)·Σq², a constant for given settings. Compare potential energies only between runs with the same cutoff and damping. For tb-dd-h (mean q² = 0.076 e²) the term is −164.7 meV/atom at 11.2 Å and α = 0.268 Å⁻¹, and −153.6 meV/atom at 12 Å and α = 0.25 Å⁻¹; the 144- and 288-atom monolayers differ by +10.5 meV/atom in E pot for this reason alone. The screening is not affected, since it only compares segments of one run.
+
+### 10.12 Output directory
+
+```text
+RUN/
+  input.pdb                      relaxed framework, GAFF2 types as atom names, orthorhombic CRYST1
+  card.inpt                      NVT card (§10.9)
+  velocity_MM.inpt               Maxwell-Boltzmann velocities
+  preparation.json               the record: conversion, fragment, charge_convergence, annealing,
+                                 recharge, geometry_change, checks, files and their SHA-256
+  forcefield/                    input.prm, COF.psf
+  framework_cell.pdb             only after a failure: the converted cell, for inspection
+  amber/
+    fragment_01/ ...             one directory per fragment tried (antechamber, sqm, am1bcc, parmchk2)
+    fragment.mol2, fragment.json, fragment_bcc.mol2, fragment.frcmod
+                                 the chosen fragment, its classes and caps, its charges, parmchk2 terms
+    periodic.mol2, tleap.in, tleap.log, COF.prmtop, COF.inpcrd
+                                 topology at the input geometry
+    recharge_01/ ...             per pass: the recut fragment, its charges and the new topology
+  anneal_01/ ...                 per pass: start.pdb (displaced start), chunk_01/, chunk_02/ ...
+  relaxation/stage_01_relax/     after run-all (§10.11)
+  thermalization/                pilot, extensions, production_check/, final_decision.json
+  production_input/              only if the production check passed
+```
+
+The final force field comes from the last `recharge_NN` (or from `amber/` with `--recharge 0`); `preparation.json` lists the files used and their hashes.
+
+### 10.13 Frameworks tested
+
+| Framework | Linkage / feature | Cell | Notes |
+|---|---|---|---|
+| n3-cof | azine, triazine node | PBE0 monolayer | reproduces antechamber's `-c bcc` exactly |
+| tb-dd-h | imine | PBE0 monolayer | used for the cutoff and replication rules |
+| CTF-1, CTF-2 | triazine, biphenyl / naphthalene (fused rings) | PBE0 monolayer; CIF monolayer and AA stack | CTF-2 monolayer and stack agree within 0.001 e |
+| ab-cof | azine | PBE0 monolayer | long-wavelength ripple, 1.4 Å rms |
+| COF-CN | imine, nitrile pendant | monolayer | one ring in three rotates 78° |
+| 4pe-1p | imine, tetraphenylethylene | PBE0 monolayer | needed the connectivity bond types and the per-atom paired types |
+| tapb, tti, t-cof, tzba | imine | PBE0 and CIF monolayers; t-cof 2×1 supercell | N-aryl twists 45–90°; tzba from an idealized CIF (input-geometry NOTE) |
+| ATFG-COF | β-ketoenamine (Tp + hydrazine), N–H added | CIF AA stack, 1008 atoms | cut at C–N; slow charge convergence; strained N–N |
+| AEM-COF-1 | boronate ester, alkyne | CIF | stopped at the input (boron) |
+| CC-TAPH-COF | | oblique CIF | refused: oblique cell, and a damaged CIF |
+
+### 10.14 Limitations
+
+- **Fixed cell, NVT only.** No barostat and no cell relaxation; the cell must come from experiment or DFT.
+- **Elements and chemistry.** H, C, N, O, F, P, S, Cl, Br and I in neutral closed-shell frameworks. Boron (boronate esters, boroxines) needs parameters outside GAFF2 and is refused; so are metals, charged groups and radicals.
+- **Cells.** Oblique lattices and stacking offsets that do not repeat within three layers have no orthorhombic supercell within 0.1° and are refused; straining the cell is not offered.
+- **Missing hydrogens are not detected** when the structure without them is still valence-complete (§10.3).
+- **Charges** come from a capped gas-phase fragment of one layer: interlayer polarization in stacks is not included.
+- **N-aryl imine torsions.** GAFF2 estimates `ca-cf-ne-ca` / `ca-ce-nf-ca` by analogy (penalties 312–492), and in every imine framework tested the rings twist by 45–90° on relaxing, against 40–55° in crystals of N-benzylideneanilines (X-ray), about 35–45° estimated for the isolated molecule (photoelectron spectroscopy, ab initio), and near-planar PBE0 layers. A refit against a DFT torsion scan of PhCH=NPh is pending; until then, compare the relaxed twists with DFT before trusting ring-orientation-dependent properties.
+- **Long-wavelength ripple.** Relaxed sheets (ab-cof, CTF-2) bend at the longest wavelength the box allows (0.6–1.4 Å rms); in an AA stack all layers bend together. Whether this is physical or a GAFF2 artefact at the given cell is not established; a larger in-plane supercell, or a DFT relaxation, would tell.
+- **Seed dependence.** Where a torsion is soft, different seeds can relax to slightly different twisted minima (tzba: largest ring tilt 77° or 88°) with nearly the same charges; pass `--seed` for reproducible preparations.
+
+## 11. Inputs, outputs and restart semantics
+
+The standard liquid directory is organized as follows (selected files, not exhaustive); the framework directory is in §10.12:
 
 ```text
 RUN/
@@ -652,9 +889,9 @@ Execution validation checks logs, numerical values, step grids, final frame, vel
 
 Workflow histories contain effective cards, statuses, timing, warnings/errors, validation flags, analysis, decisions and elapsed physical time. Read the last completed record and the final decision together. Do not edit saved histories to force a pass. Absolute source paths are present in some configuration/history files; keep runs in place or account for this when moving them.
 
-## 11. Python interfaces and module map
+## 12. Python interfaces and module map
 
-### 11.1 Low-level execution
+### 12.1 Low-level execution
 
 For custom workflows, use the Python interfaces rather than constructing a stage by hand. This example assumes that `RUN` is already prepared and contains the named inputs. It launches a new calculation only if you explicitly call `run`.
 
@@ -683,9 +920,9 @@ for warning in result.warnings:
 
 `prepare_run` assembles and validates inputs without executing MD; it requires a new directory. `write_card(template, output, updates)` changes only existing active assignments, preserves original spelling/comments and refuses overwrite. `preview(workdir, launcher=...)` invokes the actual engine in preview mode; it is not a pure dry run and must use a disposable directory separate from the real run. `run` executes synchronously and refuses to overwrite existing output artifacts. `check_run` returns validation status, warnings and errors.
 
-For a custom continuation from a validated source, `dynemol_agent.continuation.prepare_continuation(previous, workdir, forcefield_files, duration_ps=..., steps=..., system_kind='periodic')` assembles a new directory from the endpoint. Then inspect and run separately. `dynemol_agent.workflow.Stage` and `run_workflow` support a prescribed multi-stage protocol. Review the source signatures and tests for advanced use; these research interfaces are not a stable public API contract.
+For a custom continuation from a validated source, `dynemol_agent.continuation.prepare_continuation(previous, workdir, forcefield_files, duration_ps=..., steps=..., system_kind='periodic')` (`system_kind='framework'` for a framework) assembles a new directory from the endpoint. Then inspect and run separately. `dynemol_agent.workflow.Stage` and `run_workflow` support a prescribed multi-stage protocol. Review the source signatures and tests for advanced use; these research interfaces are not a stable public API contract.
 
-### 11.2 Module inventory (28 modules)
+### 12.2 Module inventory (28 modules)
 
 | Subsystem | Modules (under `dynemol_agent/`, suffix `.py` omitted) |
 |---|---|
@@ -697,15 +934,17 @@ For a custom continuation from a validated source, `dynemol_agent.continuation.p
 
 The command-line drivers are invoked with `python3 -m dynemol_agent.MODULE` from the repository root. Many modules are libraries, not CLI applications; use the source and unit tests for their functions. The legacy experiment scripts should not be mistaken for the recommended workflow entry points.
 
-## 12. Validation and troubleshooting
+## 13. Validation and troubleshooting
 
-### 12.1 Regression and scientific tests
+### 13.1 Regression and scientific tests
 
 ```bash
-OPENBLAS_NUM_THREADS=1 python3 -m unittest discover -s tests -p 'test*.py' -v
-OPENBLAS_NUM_THREADS=1 python3 -m unittest discover -s tests -p 'test_improper_export.py' -v
-OPENBLAS_NUM_THREADS=1 python3 -m unittest discover -s tests -p 'test_thermalization.py' -v
+OPENBLAS_NUM_THREADS=1 python3 -m pytest tests -v
+OPENBLAS_NUM_THREADS=1 python3 -m pytest tests/test_improper_export.py -v
+OPENBLAS_NUM_THREADS=1 python3 -m pytest tests/test_framework.py tests/test_framework_prepare.py -v
 ```
+
+The framework tests run the whole preparation with model AmberTools and a model Dynemol (no external programs), and check the bond-type rules on small molecules and on a real cell (ATFG-COF).
 
 The CLB improper fixture exercises actual Amber topology conversion when ParmEd is installed. The optional independent force test compiles the engine's dihedral routine with a test harness (requires gfortran):
 
@@ -715,7 +954,7 @@ python3 tests/validate_improper_forces.py /path/to/Dynemol/f_dihed.f
 
 Locate the actual routine in your engine checkout. This does not imply the full Intel-dependent engine can be built with gfortran. Explicit runtime validation scripts, such as `validate_agent_restart_runtime.py` and `validate_restart_continuity.py`, run scientific calculations and are not interchangeable with inexpensive unit tests. Inspect their source/options and use independent directories.
 
-### 12.2 Error messages
+### 13.2 Error messages
 
 Expected failures (input checks, external programs, files) end the command with exit code 2 and one block, without a Python traceback:
 
@@ -728,11 +967,11 @@ Where: inpts/WAT.pdb
 Fix:   give a PDB with atom types in columns 13-16 and chemical symbols in 77-78, or let the agent build the molecule: --component RES COUNT (from its PSF)
 ```
 
-The bracket names the stage (`input`, `input_structure`, `parameterization`, `topology`, `composition`, `box`, `forcefield_export`, `prepare_dynemol`). Add `--debug` after the subcommand to see the traceback. Unexpected errors (program defects) always show their traceback. A failed preparation also writes `preparation_failure.json` when it reaches the force-field export.
+The bracket names the stage: `input`, `input_structure`, `parameterization`, `topology`, `composition`, `box`, `forcefield_export`, `prepare_dynemol` for liquids; `input` (also unsupported elements), `launcher`, `framework` (cell, bonds, types), `fragment`, `parameterization`, `topology`, `box`, `card`, `anneal` and `recharge` for frameworks (`PREPARE-FRAMEWORK FAILED [stage]`). Add `--debug` after the subcommand to see the traceback. Unexpected errors (program defects) always show their traceback. A failed preparation also writes `preparation_failure.json` when it reaches the force-field export.
 
 When the export finds conflicting parameters and the repository holds a validated override for that residue name (`overrides/RES.frcmod`, e.g. `DMS.frcmod` for DMSO), the message names it. The override is never applied automatically: pass it with `--frcmod` in a fresh `--output`.
 
-### 12.3 Troubleshooting table
+### 13.3 Troubleshooting table
 
 | Symptom | Diagnosis / action |
 |---|---|
@@ -752,14 +991,21 @@ When the export finds conflicting parameters and the repository holds a validate
 | `barostat.f: volume scaling factor <= 0` | Pressure far from target with a very short pressure coupling time; increase `pressure_relaxation_time` for that stage or inspect the starting geometry for overlaps |
 | `stop_budget` with unused time | Next full segment exceeds budget; check remaining time and authorize an explicit extension if appropriate |
 | Production check fails | Compare the shifts with the thermalization window; a shift larger than its 2 SE points to coupling sensitivity; review before production. No `production_input/` is written |
+| `PREPARE-FRAMEWORK FAILED [input]`: boron or another element | GAFF2/AM1-BCC cannot parameterize it (§10.3); boron COFs are not supported yet |
+| `[framework]`: no orthorhombic cell | An oblique lattice or a stacking offset beyond three layers (§10.4); check the cell, or relax it at fixed angles |
+| `[framework]`: unusual coordination | Missing hydrogens, or coordinates that do not match the cell; open `framework_cell.pdb` |
+| `[fragment]`: no valid bond-order structure | A charged or radical fragment, or missing H; check the structure against its formula (§10.3) |
+| Charge residual above the limit (warning) | Ring–ring or cross-conjugated linkers; the record lists every level; accept or supply a better cell |
+| `NOTE: ... the input may not be relaxed` | An idealized (CIF) geometry; use `--recharge 2` or a DFT-relaxed cell |
+| Large torsion or ring-tilt change after recharge | Soft, estimated torsions (N-aryl imines); compare with DFT (§10.14) |
 
-## 13. Production, reproducibility and limitations
+## 14. Production, reproducibility and limitations
 
-### 13.1 Before production
+### 14.1 Before production
 
 After `passes_screening`, review raw time series, internal and atomic temperatures, density, pressure, potential energy, molecular geometry and relevant structural observables (e.g. RDFs, orientational or conformational distributions). Compare independent replicas and assess autocorrelation and effective sample sizes for the actual scientific quantity. Select an ensemble, time step, coupling, duration and output stride appropriate for production. When the production check passes, `RUN/production_input/` holds the inputs of a production run (§7.4); adjust its length and outputs, or prepare another continuation with an explicitly chosen card. The agent does not launch production runs. Keep the equilibration endpoint and its parameters unchanged as provenance.
 
-### 13.2 Record and preserve
+### 14.2 Record and preserve
 
 For each significant simulation, record both software commits, the engine build and launcher, external tool versions, Python environment, input checksums, parameter sources, molecular composition, seeds, ensemble, physical settings, all stage cards and outputs, budget changes and final decisions. Suggested commands (replace the engine path):
 
@@ -773,18 +1019,18 @@ command -v packmol antechamber am1bcc atomtype parmchk2 tleap
 
 Keep the agent repository and the Fortran repository under separate version control. Back up generated simulations, particularly binary coordinates, velocities, raw observations, stage histories and final decisions, outside Git. A Git clone recovers tracked code and fixtures, not ignored simulation trajectories or locally installed executables. Verify restoration from backups and retain original paths. Never commit access tokens, private keys or secrets in run configurations.
 
-### 13.3 Scientific limitations
+### 14.3 Scientific limitations
 
-- Validation covers the tested systems: neutral molecular liquids (Mode 1), water–acetonitrile mixtures, a solute in water, dissociative water pure and mixed, and a charged host–guest complex with counter-ions (Mode 2; see `docs/development_history.md`). Constrained systems, other temperatures and pressures, and QM/MM automation are not established.
+- Validation covers the tested systems: neutral molecular liquids (Mode 1), water–acetonitrile mixtures, a solute in water, dissociative water pure and mixed, and a charged host–guest complex with counter-ions (Mode 2; see `docs/development_history.md`), and the frameworks of §10.13. The framework limitations are in §10.14. Constrained systems, other temperatures and pressures, and QM/MM automation are not established.
 - Targets are read from the card; preparation accepts other temperatures and pressures, but only 300 K and 1 atm have been tested.
 - GAFF2 conversion rejects interactions that cannot be represented by the engine. DYN-001 explicit 1–4 LJ handling remains open; DYN-002 optimization robustness and DYN-003 PDB format are documented limitations.
 - Block uncertainties and the time-to-target estimate are approximate.
 - A successful launcher exit, numerical validation, screening pass and scientific production readiness are distinct milestones. A fixed-duration run is not necessarily equilibrated.
 - `relax-internal-T` applies to molecular-thermostat, fully flexible liquids; it resets internal velocities and does not modify coordinates, force field or thermostat. Its convergence rule uses tail means of 0.5 ps cycles.
 - Thermalization extends in fixed 10 ps segments; it does not change force-field parameters, thermostat, time step or budget autonomously, and the production check reports without acting.
-- Python regression tests (159) do not validate all combinations of external tools and engine branches.
+- Python regression tests (250) do not validate all combinations of external tools and engine branches.
 
-## 14. Further documentation
+## 15. Further documentation
 
 - [Dynemol engine user guide](Dynemol_user_guide.pdf): native engine installation, card keywords, input/output formats and background.
 - [Known issues](known_issues.md) and [simulation protocol](simulation_protocol.md): engine limitations and isolated force-field numerical validation settings (not condensed-phase production settings).

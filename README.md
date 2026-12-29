@@ -1,7 +1,8 @@
 # Dynemol-Agent
 
-Dynemol-Agent prepares, relaxes and thermalizes liquids and solutions for the
-[Dynemol](https://github.com/lgcrego/dynemol) molecular dynamics engine, without manual steps.
+Dynemol-Agent prepares, relaxes and thermalizes liquids, solutions and periodic covalent
+frameworks (COFs) for the [Dynemol](https://github.com/lgcrego/dynemol) molecular dynamics
+engine, without manual steps.
 It builds the system, runs Dynemol stage by stage, judges each stage with statistical tests
 (temperature, pressure, density, potential energy, internal temperature), extends the run
 when needed, and finally checks the thermalized state at production settings. When that
@@ -29,6 +30,16 @@ dynemol-agent run-all --dynemol-ff examples/water_acetonitrile \
     --component WAT 200 --component ACN 200 --density 0.845 --output runs/water_acn
 
 dynemol-agent run-all --dynemol-ff my_ff --structure my_ff/system.pdb --output runs/mine
+```
+
+**Periodic frameworks.** Give one unit cell (PDB with `CRYST1`, CIF, or XYZ with lattice
+vectors). The agent builds an orthorhombic supercell, gives the framework GAFF2 parameters
+and AM1-BCC charges from a capped fragment, relaxes it in Dynemol at the fixed cell and
+recharges it at the relaxed geometry; `run-all` then relaxes and thermalizes it in NVT:
+
+```bash
+dynemol-agent prepare-framework CTF-2.cif --recharge 2 --output runs/ctf2
+dynemol-agent run-all --output runs/ctf2
 ```
 
 ## What a run does
@@ -62,19 +73,20 @@ External programs, not bundled:
   [`examples/launcher/run-dynemol.sh`](examples/launcher/run-dynemol.sh) and
   `export DYNEMOL_AGENT_LAUNCHER=/path/to/run-dynemol.sh` (or pass `--launcher`);
 - **Packmol** (packing);
-- **AmberTools** (`antechamber`, `parmchk2`, `tleap`) for Mode 1.
+- **AmberTools** (`antechamber`, `parmchk2`, `tleap`) for Mode 1, plus `am1bcc` and `atomtype` for frameworks.
 
 Then check what was found:
 
 ```bash
 dynemol-agent check-env
-OPENBLAS_NUM_THREADS=1 python -m unittest discover -s tests -p 'test*.py'
+OPENBLAS_NUM_THREADS=1 python -m pytest -q tests        # 250 tests
 ```
 
 ## Documentation
 
-- [User guide](docs/Dynemol-Agent-user-guide.md): installation, both modes, all options,
-  the screening criteria, outputs, restart and troubleshooting.
+- [User guide](docs/Dynemol-Agent-user-guide.md): installation, liquids (both modes) and
+  frameworks (chapter 10), all options, the screening criteria, outputs, restart and
+  troubleshooting.
 - [Examples](examples/README.md): inputs and commands of tested systems.
 - [Known issues](docs/known_issues.md) of the Dynemol engine relevant to the agent.
 - [Development history](docs/development_history.md): the tests behind the defaults.
@@ -86,8 +98,9 @@ Passing the agent's screening means the monitored averages are stable and on tar
 their statistical uncertainty; it is not a proof of equilibrium for every property. Densities
 depend on the force field and on the electrostatics settings (`--cutoff`, `--damping-wolf`),
 which are not chosen automatically. Mode 1 covers one neutral closed-shell molecule per run;
-everything else goes through Mode 2. Periodic covalent frameworks (layers, stacks, 3D nets, as defined by the cell) are
-prepared with `prepare-framework` and relaxed and thermalized in NVT by `run-all` (guide, section 5.8).
+everything else goes through Mode 2. Periodic covalent frameworks (layers, stacks, 3D nets, as defined by the cell) run in NVT
+at the given cell; boron, metals, charged frameworks and oblique cells are not supported
+(guide, §10.14).
 
 ## Licence
 
