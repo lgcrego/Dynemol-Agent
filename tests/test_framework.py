@@ -729,3 +729,33 @@ def test_bond_codes_alkyne_is_a_triple_bond_and_allene_stays_cumulated():
     assert F.bond_codes(['O', 'C', 'O'], [(0, 1), (1, 2)]) == [2, 2]                 # CO2
     assert F.bond_codes(['C', 'C', 'C', 'H', 'H', 'H', 'H'],
                         [(0, 1), (1, 2), (0, 3), (0, 4), (2, 5), (2, 6)])[:2] == [2, 2]   # allene
+
+
+def test_bond_codes_with_odd_rings():
+    # pyrrole C4H4NH and thiophene C4H4S: five-membered rings (the graph is not bipartite)
+    for het, extra in (('N', 1), ('S', 0)):
+        el = ['C'] * 4 + [het] + ['H'] * (4 + extra)
+        bonds = [(0, 1), (1, 2), (2, 3), (3, 4), (4, 0)] + [(k, 5 + k) for k in range(4)]
+        if extra:
+            bonds.append((4, 9))                                 # N-H
+        c = F.bond_codes(el, bonds)
+        assert F.valence_errors(el, bonds, c) == []
+        assert sorted(c[:5]) == [1, 1, 1, 2, 2]                 # C=C-C=C, single bonds to the heteroatom
+    with pytest.raises(ValueError):          # allyl radical CH2=CH-CH2*: three atoms need a double bond,
+        F.bond_codes(['C'] * 3 + ['H'] * 5,  # an odd group, so an error, never a silent wrong structure
+                     [(0, 1), (1, 2), (0, 3), (0, 4), (1, 5), (2, 6), (2, 7)])
+
+
+def test_porphyrin_cof_gets_a_valid_kekule_structure():
+    # DhaTph-COF (porphyrin + dihydroxyterephthalaldehyde): the macrocycle's pyrroles are
+    # odd rings, where a bipartite augmenting-path matching left four carbons one bond short
+    from pathlib import Path
+    cell = F.read_cell(Path(__file__).parent / 'fixtures' / 'frameworks' / 'dhatph_monolayer.xyz')
+    o, _ = F.to_orthorhombic(cell)
+    per, _ = F.periodicity(o, None)
+    big, _ = F.centre_on_node(o, per)
+    nb = F.bond_graph(big)
+    pairs = F.periodic_bonds(nb)
+    codes = F.bond_codes(big.el, pairs)
+    assert F.valence_errors(big.el, pairs, codes) == []
+    assert sum(c in (7, 8) for c in codes) == 72                 # all 12 six-membered rings aromatic

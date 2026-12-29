@@ -655,7 +655,7 @@ Charges come from a capped gas-phase fragment cut from the periodic framework.
 
 **Bond types.** GAFF2 atom types depend on bond orders, so they must be right. The fragment's bond types are antechamber's own (bondtype, run when it converts the fragment), checked atom by atom: every atom's bond orders must add up to its valence. If any does not, the bond types come from connectivity instead, and a line says so (`bond_types` in the record):
 
-- every atom gets the multiple bonds its valence needs: an atom with one partner left first (nitrile N, carbonyl O), then triple bonds (an alkyne carbon with its alkyne partner: Ph–C≡C–Ph, not Ph=C=C=Ph), then cumulated centres (allene, CO₂), then a Kekulé matching;
+- every atom gets the multiple bonds its valence needs: an atom with one partner left first (nitrile N, carbonyl O), then triple bonds (an alkyne carbon with its alkyne partner: Ph–C≡C–Ph, not Ph=C=C=Ph), then cumulated centres (allene, CO₂), then a Kekulé pairing of the remaining atoms, found by backtracking so that odd rings (the pyrroles of a porphyrin, five-membered heterocycles) are handled, and checked for consistency before use;
 - in each cluster of fused six-membered rings, the double bonds are chosen so that as many rings as possible alternate fully, and those rings are marked aromatic (both rings of naphthalene, all four of triphenylene; anthracene's middle ring cannot alternate in any Kekulé structure);
 - this covers neutral closed-shell fragments of H, C, N, O, S and halogens; anything else (charged groups, nitro, hypervalent S, P, metals, radicals) stops preparation with an error.
 

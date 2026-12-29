@@ -22,6 +22,7 @@ matrix whose rows are the vectors a, b, c.
 from collections import Counter, defaultdict, deque
 from itertools import product
 from math import radians, cos, sin, sqrt, degrees, acos, atan2
+import sys
 import re
 from pathlib import Path
 import numpy as np
@@ -1032,6 +1033,57 @@ def choose_ring_phases(rings, need, mate):
             mate.update(chosen)
 
 
+KEKULE_STEPS = 200000       # backtracking budget for one connected group of atoms
+
+
+def kekule_pairs(free, nb):
+    """A perfect pairing of the atoms in `free` (each needs one double bond to a
+    neighbour also in `free`), as {a: b, b: a}, or None if there is none. Works on
+    any graph, odd rings included (porphyrin pyrroles, five-membered heterocycles):
+    each connected group is solved by backtracking, always pairing the atom with
+    the fewest free neighbours first, which forces most choices."""
+    free = set(free)
+    adj = {a: [b for b, _ in nb[a] if b in free] for a in free}
+    pairs, seen = {}, set()
+    for start in sorted(free):
+        if start in seen:
+            continue
+        group, stack = set(), [start]
+        while stack:
+            a = stack.pop()
+            if a not in group:
+                group.add(a)
+                stack.extend(adj[a])
+        seen |= group
+        if len(group) % 2:
+            return None
+        steps = [0]
+
+        def solve(left):
+            if not left:
+                return {}
+            steps[0] += 1
+            if steps[0] > KEKULE_STEPS:
+                raise ValueError('Kekule search too long (more than %d steps)' % KEKULE_STEPS)
+            u = min(left, key=lambda a: (sum(b in left for b in adj[a]), a))
+            for v in sorted((b for b in adj[u] if b in left), key=lambda b: sum(c in left for c in adj[b])):
+                sub = solve(left - {u, v})
+                if sub is not None:
+                    sub[u], sub[v] = v, u
+                    return sub
+            return None
+        limit = sys.getrecursionlimit()
+        sys.setrecursionlimit(max(limit, len(group) + 1000))
+        try:
+            found = solve(frozenset(group))
+        finally:
+            sys.setrecursionlimit(limit)
+        if found is None:
+            return None
+        pairs.update(found)
+    return pairs
+
+
 def bond_codes(el, bonds):
     """Bond types of a neutral closed-shell molecule from connectivity alone, in
     antechamber's AC codes: 1, 2, 3, and 7/8 for the single/double bonds of
@@ -1110,24 +1162,16 @@ def bond_codes(el, bonds):
         if el[i] != 'H':
             walk([i])
     choose_ring_phases(rings, need, mate)
-    def augment(u, visited):
-        for v, _ in nb[u]:                      # a free partner first: keeps the rings' alternation
-            if v in need and v not in mate:
-                mate[u], mate[v] = v, u
-                return True
-        for v, _ in nb[u]:
-            if v in need and v not in visited:
-                visited.add(v)
-                if augment(mate[v], visited):
-                    mate[u], mate[v] = v, u
-                    return True
-        return False
-    for u in sorted(need):
-        if u not in mate:
-            augment(u, {u})
-    missing = sorted(i + 1 for i in need if i not in mate)
-    if missing:
-        raise ValueError(f'no Kekule structure: atoms {missing[:6]} have no double bond')
+    rest = kekule_pairs(need - set(mate), nb)
+    if rest is None and mate:                  # the ring phases blocked a structure: pair without them
+        mate.clear()
+        rest = kekule_pairs(set(need), nb)
+    if rest is None:
+        raise ValueError(f'no Kekule structure: atoms {sorted(i + 1 for i in need)[:6]} ... '
+                         'cannot all get a double bond')
+    mate.update(rest)
+    if any(mate.get(mate[a]) != a for a in mate) or set(mate) != need:
+        raise ValueError('internal error: inconsistent Kekule pairing')
     index = {frozenset(b): k for k, b in enumerate(bonds)}
     for a, b in mate.items():
         if a < b:
