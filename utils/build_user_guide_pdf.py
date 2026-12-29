@@ -182,6 +182,9 @@ def main():
         writer, total = stamp_footer(raw, out, label)
         writer.add_metadata({'/Title': f'{name} user guide', '/Author': 'Luis G. C. Rego',
                              '/Subject': f'{name} {number.group(1) if number else ""}'.strip()})
+        for page in writer.pages:          # the footer overlay repeats a font on every page:
+            page.compress_content_streams()   # compress and drop the duplicates (3.4 MB -> 0.5 MB)
+        writer.compress_identical_objects(remove_duplicates=True, remove_unreferenced=True)
         with open(out, 'wb') as f:
             writer.write(f)
     print(f'{out}: {total} pages')

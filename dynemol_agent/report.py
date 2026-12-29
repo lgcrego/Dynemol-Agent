@@ -16,7 +16,6 @@ ROWS = (  # check key, statistics key, label, unit, decimals
 )
 NAMES = dict(temperature='T COM', internal_temperature='T internal', pressure='pressure',
              density='density', potential_energy='E pot', adequate_duration='duration')
-RULE = '-'*96
 
 
 def out(text=''):
@@ -46,10 +45,6 @@ def section(title, when=None):
 def regime(label, r, extra=''):
     out(f'{label:<12}{r.duration_ps:>5g} ps  {r.steps():>9,} steps   dt {r.dt_fs:g} fs   '
         f'tau_T {r.thermostat_ps:g} ps   tau_P {r.barostat_ps:g} ps{extra}')
-
-
-def _num(x, digits=4):
-    return f'{x:.{digits}g}'
 
 
 def _failed_tests(details):

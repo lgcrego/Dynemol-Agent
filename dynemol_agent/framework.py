@@ -1296,8 +1296,6 @@ def transfer(cell, nb, classes, frag, fragment_mol2, *, cap_shell=CAP_SHELL, ret
 # GAFF2 paired types: in a conjugated chain a double bond joins an e-like and an
 # f-like atom (ce=cf, cf=ne, cc=cd), a single bond two of the same letter.
 PAIR_LETTER = {'ce': 0, 'cc': 0, 'ne': 0, 'nc': 0, 'cf': 1, 'cd': 1, 'nf': 1, 'nd': 1}
-PAIR_TYPE = {('c', 'e'): 'ce', ('c', 'f'): 'cf', ('c', 'c'): 'cc', ('c', 'd'): 'cd',
-             ('n', 'e'): 'ne', ('n', 'f'): 'nf', ('n', 'c'): 'nc', ('n', 'd'): 'nd'}
 PAIR_FLIP = {'ce': 'cf', 'cf': 'ce', 'cc': 'cd', 'cd': 'cc', 'ne': 'nf', 'nf': 'ne', 'nc': 'nd', 'nd': 'nc'}
 
 

@@ -108,13 +108,6 @@ def analyze_files(thermo_path, nuclear_path, log_path, dt_fs, expected_steps,
             'statistics': stats}
 
 
-def analyze_run(workdir, dt_fs, expected_steps, **kwargs):
-    root = Path(workdir)
-    return analyze_files(root / 'ancillary.trunk/thermodynamics.dat',
-                         root / 'ancillary.trunk/nuclear_dyn.dat',
-                         root / 'log.trunk/MM_log.out', dt_fs, expected_steps, **kwargs)
-
-
 def summarize_stage(workdir, dt_fs, *, tail_fraction=0.5, blocks=5,
                     system_kind=None):
     """Summarize validated stage outputs without rereading the MM log.

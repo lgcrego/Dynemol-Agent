@@ -1,7 +1,7 @@
 """Synthetic regression tests of metadata-aware NPT screening (no MD)."""
 from pathlib import Path
-from tempfile import TemporaryDirectory
 import numpy as np
+import pytest
 from dynemol_agent.equilibration import assess_run
 from dynemol_agent.thermal import KB_EV
 
@@ -35,33 +35,26 @@ def fixture(root, kind='molecular', internal=300., samples=200, frozen=False,
     return int(steps[-1])
 
 
-def main():
-    cases = [
-        ('molecular_equilibrated', {}, 'passes_screening'),
-        ('hot_internal', {'internal':500.}, 'continue_relaxation'),
-        ('atomic_equilibrated', {'kind':'atomic'}, 'passes_screening'),
-        ('atomic_inconsistent', {'kind':'atomic','atomic_offset':10.}, 'failed_validation'),
-        ('legacy', {'kind':None}, 'thermal_description_unavailable'),
-        ('frozen', {'frozen':True}, 'thermal_description_unavailable'),
-        ('short', {'samples':10}, 'insufficient_duration'),
-    ]
-    with TemporaryDirectory() as tmp:
-        for name, options, expected in cases:
-            root = Path(tmp)/name
-            steps = fixture(root, **options)
-            r = assess_run(root, .2, steps, 100)
-            assert r['status'] == expected, (name, r)
-            if name == 'hot_internal':
-                assert r['checks']['temperature'] and not r['checks']['internal_temperature']
-            if name == 'legacy':
-                legacy = assess_run(root, .2, steps, 100, allow_legacy=True)
-                assert legacy['status'] == 'passes_legacy_screening'
-            if name == 'frozen':
-                strict = assess_run(root, .2, steps, 100, allow_legacy=True)
-                assert strict['status'] == 'thermal_description_unavailable'
-            print(f'{name}: PASS ({expected})')
-    print('All extended equilibration tests passed.')
+CASES = [
+    ('molecular_equilibrated', {}, 'passes_screening'),
+    ('hot_internal', {'internal': 500.}, 'continue_relaxation'),
+    ('atomic_equilibrated', {'kind': 'atomic'}, 'passes_screening'),
+    ('atomic_inconsistent', {'kind': 'atomic', 'atomic_offset': 10.}, 'failed_validation'),
+    ('legacy', {'kind': None}, 'thermal_description_unavailable'),
+    ('frozen', {'frozen': True}, 'thermal_description_unavailable'),
+    ('short', {'samples': 10}, 'insufficient_duration'),
+]
 
 
-if __name__ == '__main__':
-    main()
+@pytest.mark.parametrize('name, options, expected', CASES, ids=[c[0] for c in CASES])
+def test_screening_status(tmp_path, name, options, expected):
+    root = tmp_path / name
+    steps = fixture(root, **options)
+    r = assess_run(root, .2, steps, 100)
+    assert r['status'] == expected, r
+    if name == 'hot_internal':
+        assert r['checks']['temperature'] and not r['checks']['internal_temperature']
+    if name == 'legacy':      # accepted only when legacy screening is allowed
+        assert assess_run(root, .2, steps, 100, allow_legacy=True)['status'] == 'passes_legacy_screening'
+    if name == 'frozen':      # frozen atoms: never accepted, even as legacy
+        assert assess_run(root, .2, steps, 100, allow_legacy=True)['status'] == 'thermal_description_unavailable'

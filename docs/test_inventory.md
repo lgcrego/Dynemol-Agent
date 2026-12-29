@@ -1,9 +1,10 @@
 # Test inventory
 
-All paths are under `tests/`. Unit tests are discovered automatically
-(`python3 -m pytest -q tests`, 250 tests; `unittest discover` finds only the 159 written as `unittest` classes); the scripts in the
-other groups are run explicitly. Dataset-dependent scripts need archived simulation data,
-and scientific validation needs the local Dynemol environment. Tests removed in the
+All paths are under `tests/`. Every `test_*.py` file holds tests that pytest collects
+(`python3 -m pytest -q tests`, 267 tests; `unittest discover` finds only the 159 written as
+`unittest` classes). The tests that read archived runs skip themselves when `simulations/` is
+absent. The scientific validation scripts (`validate_*.py`) are run explicitly and need the
+local Dynemol environment. Tests removed in the
 December 2026 cleanup (Kalman filter, adaptive and multiscale controllers, interventions,
 replay) are available at the git tag `pre-cleanup`.
 
@@ -34,21 +35,19 @@ replay) are available at the git tag `pre-cleanup`.
 | `test_framework.py` | framework geometry and chemistry: cell reading (PDB, CIF, XYZ), orthorhombic cell search, periodicity, bond graph, symmetry classes, fragment cutting (imine caps, keto-enamine exocyclic double bonds), connectivity bond types (nitriles, alkynes, allene, CO₂, fused rings), paired GAFF2 types, torsion and ring-tilt changes, local-geometry change |
 | `test_framework_prepare.py` | `prepare-framework` end to end with model AmberTools and Dynemol: charge convergence, AM1-BCC chain, relax and recharge, iteration, warnings, stops (type change, missing launcher, unsupported elements), input-geometry and another-pass notes |
 | `test_framework_thermalize.py` | framework NVT route (engine mocked): window screening of temperature and potential energy, pilot, extensions, budget, repeated production check, broken-bond stop, no overwrite, `run-all` dispatch and hand-off |
+| `test_extended_equilibration.py` | NPT screening on synthetic runs: equilibrated, hot internal temperature, atomic, inconsistent kinetic energy, legacy (no metadata), frozen atoms, too short |
+| `test_workflow_history.py` | workflow history saved and reloaded unchanged |
 
-## Standalone regression and diagnostic scripts
+## Tests on archived runs
 
-- `test_analysis.py`
-- `test_card_validation.py`
-- `test_check_run.py`
-- `test_equilibration.py`
-- `test_extended_equilibration.py`
-- `test_workflow_history.py` (writes a historical simulation path: run in a disposable copy)
+These read `simulations/test22`, `test24` and `test25` (local data, not in Git) at the repository
+root, work on copies, and are skipped with a message where the runs are absent.
 
-## Dataset-dependent scripts
-
-- `test_thermal.py`
-- `test_thermal_analysis.py`
-- `test_visualization.py`
+| File | Covers |
+|---|---|
+| `test_thermal.py` | kinetic temperature reconstruction from Dynemol's metadata: molecular (COM + internal = total) and atomic thermostat runs |
+| `test_thermal_analysis.py` | `summarize_stage`: thermal statistics with and without metadata, and the DYN-007 guard for frozen atoms |
+| `test_visualization.py` | workflow figures from complete runs: stage time spans and the figure set per thermostat mode |
 
 ## Scientific validation
 

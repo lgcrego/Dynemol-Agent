@@ -1,8 +1,7 @@
-"""Stagewise preparation, relaxation and thermalization of neutral molecular liquids.
-
-Reuses the other Dynemol-Agent modules; thermalization is dynemol_agent.thermalization.
-Run prepare, inspect outputs, then relax, relax-internal-T (optional, recommended) and
-thermalize in that order.
+"""Stagewise preparation, relaxation and thermalization for Dynemol: liquids and
+solutions (prepare, relax, relax-internal-T, thermalize) and periodic covalent
+frameworks (prepare-framework, then relax and thermalize in NVT). run-all runs the
+phases in order and resumes after the last finished one.
 """
 import argparse
 from collections import Counter
