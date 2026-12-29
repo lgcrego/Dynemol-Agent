@@ -122,7 +122,7 @@ dynemol-agent run-all --help
 dynemol-agent prepare-framework --help
 ```
 
-The suite has 267 tests and runs with pytest (installed by `requirements.txt`, or `pip install -e '.[test]'`). Do not use `python3 -m unittest discover`: it finds only the 159 tests written as `unittest` classes and silently skips the others, all the framework tests among them. Tests that need RDKit or ParmEd are skipped where these are missing. Nine tests read archived runs in `simulations/test22`, `test24` and `test25`, which are local data, not in Git; they are skipped, with that reason, where those runs are absent, as in a fresh clone. This checks the Python layer, not the external programs or the physics.
+The suite has 265 tests and runs with pytest (installed by `requirements.txt`, or `pip install -e '.[test]'`). Do not use `python3 -m unittest discover`: it finds only the 159 tests written as `unittest` classes and silently skips the others, all the framework tests among them. Tests that need RDKit or ParmEd are skipped where these are missing. With the full environment none is skipped. This checks the Python layer, not the external programs or the physics.
 
 ## 3. Repository organization
 
@@ -1031,7 +1031,7 @@ Keep the agent repository and the Fortran repository under separate version cont
 - A successful launcher exit, numerical validation, screening pass and scientific production readiness are distinct milestones. A fixed-duration run is not necessarily equilibrated.
 - `relax-internal-T` applies to molecular-thermostat, fully flexible liquids; it resets internal velocities and does not modify coordinates, force field or thermostat. Its convergence rule uses tail means of 0.5 ps cycles.
 - Thermalization extends in fixed 10 ps segments; it does not change force-field parameters, thermostat, time step or budget autonomously, and the production check reports without acting.
-- Python regression tests (267) do not validate all combinations of external tools and engine branches.
+- Python regression tests (265) do not validate all combinations of external tools and engine branches.
 
 ## 15. Further documentation
 

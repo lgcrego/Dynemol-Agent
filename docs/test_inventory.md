@@ -1,9 +1,8 @@
 # Test inventory
 
 All paths are under `tests/`. Every `test_*.py` file holds tests that pytest collects
-(`python3 -m pytest -q tests`, 267 tests; `unittest discover` finds only the 159 written as
-`unittest` classes). The tests that read archived runs skip themselves when `simulations/` is
-absent. The scientific validation scripts (`validate_*.py`) are run explicitly and need the
+(`python3 -m pytest -q tests`, 265 tests; `unittest discover` finds only the 159 written as
+`unittest` classes). The scientific validation scripts (`validate_*.py`) are run explicitly and need the
 local Dynemol environment. Tests removed in the
 December 2026 cleanup (Kalman filter, adaptive and multiscale controllers, interventions,
 replay) are available at the git tag `pre-cleanup`.
@@ -37,17 +36,8 @@ replay) are available at the git tag `pre-cleanup`.
 | `test_framework_thermalize.py` | framework NVT route (engine mocked): window screening of temperature and potential energy, pilot, extensions, budget, repeated production check, broken-bond stop, no overwrite, `run-all` dispatch and hand-off |
 | `test_extended_equilibration.py` | NPT screening on synthetic runs: equilibrated, hot internal temperature, atomic, inconsistent kinetic energy, legacy (no metadata), frozen atoms, too short |
 | `test_workflow_history.py` | workflow history saved and reloaded unchanged |
-
-## Tests on archived runs
-
-These read `simulations/test22`, `test24` and `test25` (local data, not in Git) at the repository
-root, work on copies, and are skipped with a message where the runs are absent.
-
-| File | Covers |
-|---|---|
-| `test_thermal.py` | kinetic temperature reconstruction from Dynemol's metadata: molecular (COM + internal = total) and atomic thermostat runs |
-| `test_thermal_analysis.py` | `summarize_stage`: thermal statistics with and without metadata, and the DYN-007 guard for frozen atoms |
-| `test_visualization.py` | workflow figures from complete runs: stage time spans and the figure set per thermostat mode |
+| `test_thermal_analysis.py` | `summarize_stage` on synthetic stages: thermal statistics for molecular and atomic thermostats, legacy stages without metadata, the DYN-007 guard for frozen atoms |
+| `test_visualization.py` | workflow figures from a synthetic two-stage run: stage time spans, the figure set per thermostat mode, non-contiguous stages refused |
 
 ## Scientific validation
 
