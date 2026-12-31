@@ -122,7 +122,7 @@ dynemol-agent run-all --help
 dynemol-agent prepare-framework --help
 ```
 
-The suite has 272 tests and runs with pytest (installed by `requirements.txt`, or `pip install -e '.[test]'`). Do not use `python3 -m unittest discover`: it finds only the 159 tests written as `unittest` classes and silently skips the others, all the framework tests among them. Tests that need RDKit or ParmEd are skipped where these are missing. With the full environment none is skipped. This checks the Python layer, not the external programs or the physics.
+The suite has 275 tests and runs with pytest (installed by `requirements.txt`, or `pip install -e '.[test]'`). Do not use `python3 -m unittest discover`: it finds only the 159 tests written as `unittest` classes and silently skips the others, all the framework tests among them. Tests that need RDKit or ParmEd are skipped where these are missing. With the full environment none is skipped. This checks the Python layer, not the external programs or the physics.
 
 ## 3. Repository organization
 
@@ -582,6 +582,7 @@ dynemol-agent run-all --output RUN --launcher run-dynemol.sh   # NVT route (§10
 | `--supercell N …` | Replication of the orthorhombic cell, one number per periodic axis; default: fewest atoms for a 10–12 Å cutoff |
 | `--cutoff` | Å; default: the longest the box allows, at most 12 Å; the cell is replicated below 10 Å |
 | `--damping-wolf` | Wolf damping α in 1/Å; default 3/cutoff (α·R_c = 3) |
+| `--imine-torsions` | Under test, off by default. Imine torsions from GAFF2 terms of the right bond order: the C=N double bond of a conjugated chain (`ce=nf`, `cf=ne`), for which GAFF2 has no torsion and parmchk2 copies the single-bond `X -ce-ne-X`/`X -cf-nf-X`, takes `X -c2-n2-X`; the aryl–N bond, which falls to the zero wildcard `X -ca-ne-X`, takes `ca-ca-ne-c2`. parmchk2's file is kept as `amber/fragment_parmchk2.frcmod`; `preparation.json` lists the replaced torsions (`imine_torsions`) |
 | `--temperature` | K; 300 (card target and Maxwell–Boltzmann velocities) |
 | `--seed` | Seed of the velocities and of the annealing displacement; printed and recorded |
 | `--residue` | Residue name of the framework; `COF` |
@@ -1032,7 +1033,7 @@ Keep the agent repository and the Fortran repository under separate version cont
 - A successful launcher exit, numerical validation, screening pass and scientific production readiness are distinct milestones. A fixed-duration run is not necessarily equilibrated.
 - `relax-internal-T` applies to molecular-thermostat, fully flexible liquids; it resets internal velocities and does not modify coordinates, force field or thermostat. Its convergence rule uses tail means of 0.5 ps cycles.
 - Thermalization extends in fixed 10 ps segments; it does not change force-field parameters, thermostat, time step or budget autonomously, and the production check reports without acting.
-- Python regression tests (272) do not validate all combinations of external tools and engine branches.
+- Python regression tests (275) do not validate all combinations of external tools and engine branches.
 
 ## 15. Further documentation
 

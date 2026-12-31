@@ -313,3 +313,11 @@ def test_leap_failure_on_missing_parameters_names_the_cause(tmp_path, monkeypatc
     with pytest.raises(AgentError) as exc:
         fp.build_topology(*args)                     # cause unknown: no guess
     assert exc.value.fix is None
+
+
+def test_imine_torsion_option_is_recorded(tmp_path, monkeypatch):
+    """No imines in the model chain: nothing is replaced, parmchk2's frcmod stays as it is, and the
+    record says the option was requested."""
+    m, out, _ = prepare(tmp_path, monkeypatch, recharge=0, imine_torsions=True)
+    assert m['imine_torsions'] == dict(requested=True, replaced=[])
+    assert not (out / 'amber' / 'fragment_parmchk2.frcmod').exists()

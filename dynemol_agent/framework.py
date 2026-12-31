@@ -1679,6 +1679,77 @@ def bond_length_check(prmtop, cell, classes, limit=BOND_LENGTH_WARNING_A):
     return rows, warnings
 
 
+# GAFF2 gaps at imine links (gaff2.dat of Amber 24):
+#  - It has no torsion for the C=N double bond of a conjugated chain (ce=nf, cf=ne), so parmchk2
+#    copies X -ce-ne-X / X -cf-nf-X, which gaff2.dat marks 'single bond' (1.6 over 2 paths). Its
+#    own C=N double bond term is X -c2-n2-X (8.3 over 2 paths, from parm99); a conjugated C=C
+#    (X -ce-cf-X) gets the same term as an isolated one (X -c2-c2-X), so the isolated C=N term is
+#    used as it is.
+#  - The bond from an aryl ring to the imine N falls to the zero wildcards X -ca-ne-X / X -ca-nf-X;
+#    gaff2.dat describes the same link with the imine carbon typed c2 as ca-ca-ne-c2 (0.87, twofold).
+CN_DOUBLE = (frozenset(('ce', 'nf')), frozenset(('cf', 'ne')))
+IMINE_CN = (((2, 8.3, 180.0, 2.0),), 'X -c2-n2-X')
+IMINE_N_ARYL = (((1, 0.87, 180.0, 2.0),), 'ca-ca-ne-c2')
+
+
+def imine_torsions(torsions):
+    """GAFF2 terms of the right bond order for the imine torsions among `torsions` (type 4-tuples,
+    as bonded_terms gives them): {torsion: (Fourier terms (idivf, pk, phase, pn), gaff2 source)}.
+    C=N double bond (ce=nf, cf=ne) at the centre -> X -c2-n2-X; aryl carbon (ca) bonded to the
+    imine N, with the imine carbon as the outer atom -> ca-ca-ne-c2."""
+    out = {}
+    for t in torsions:
+        if frozenset(t[1:3]) in CN_DOUBLE:
+            out[t] = IMINE_CN
+        elif any(j == 'ca' and k in ('ne', 'nf') and frozenset((k, l)) in CN_DOUBLE
+                 for _, j, k, l in (t, t[::-1])):
+            out[t] = IMINE_N_ARYL
+    return out
+
+
+FRCMOD_SECTIONS = ('MASS', 'BOND', 'ANGLE', 'ANGL', 'DIHE', 'IMPROPER', 'NONBON')
+
+
+def _dihe_key(line):
+    return tuple(x.strip() for x in line[:11].split('-'))
+
+
+def replace_torsions(text, terms):
+    """frcmod text with the DIHE entries of `terms` ({type 4-tuple: (Fourier terms, source)})
+    replaced, or added where parmchk2 wrote none (the torsion then came from a gaff2.dat
+    wildcard, which a specific entry overrides). Other lines are kept as they are."""
+    keys = set(terms) | {t[::-1] for t in terms}
+    rows = []
+    for t, (fourier, source) in sorted(terms.items()):
+        name = '-'.join(f'{x:<2s}' for x in t)
+        for n, (idivf, pk, phase, pn) in enumerate(fourier):
+            pn = -abs(pn) if n < len(fourier) - 1 else abs(pn)   # negative: more terms follow
+            rows.append(f'{name}{idivf:4d}{pk:9.3f}{phase:14.3f}{pn:16.3f}      '    # parmchk2's layout
+                        f'same as {source} (GAFF2; dynemol-agent imine torsion)')
+    out, section, done = [], None, False
+    for line in text.splitlines():
+        head = line.strip().upper()
+        if head in FRCMOD_SECTIONS:
+            if section == 'DIHE' and not done:
+                out.extend(rows)
+                done = True
+            if head == 'IMPROPER' and not done:          # no DIHE section: add one
+                out.extend(['DIHE', *rows, ''])
+                done = True
+            section = head
+            out.append(line)
+            continue
+        if section == 'DIHE' and line.strip() and _dihe_key(line) in keys:
+            continue
+        if section == 'DIHE' and not line.strip() and not done:
+            out.extend(rows)
+            done = True
+        out.append(line)
+    if not done:
+        out.extend(['DIHE', *rows, ''])
+    return '\n'.join(out) + '\n'
+
+
 PENALTY_REPORT = 100.
 
 

@@ -247,8 +247,10 @@ def check_elements(el):
 
 def prepare_framework(structure, output, *, supercell=None, residue='COF', temperature=300.,
                       cutoff=None, damping=None, seed=None, recharge=1, launcher=None,
-                      anneal_settings=None):
-    """recharge: relax-and-recharge passes (0: charges at the input geometry, no Dynemol run)."""
+                      anneal_settings=None, imine_torsions=False):
+    """recharge: relax-and-recharge passes (0: charges at the input geometry, no Dynemol run).
+    imine_torsions: GAFF2 terms of the right bond order for imine C=N and N-aryl torsions
+    (parameterize)."""
     root = Path(output).resolve()
     if root.exists():
         raise AgentError('The output directory already exists; preparation never overwrites a run.',
@@ -296,7 +298,7 @@ def prepare_framework(structure, output, *, supercell=None, residue='COF', tempe
     try:
         return _prepare(root, source, big, notes + notes_p, reps, cutoff, damping, notes_e,
                         structure, residue, temperature, periodic, seed, recharge, launcher,
-                        anneal_settings or AnnealSettings())
+                        anneal_settings or AnnealSettings(), imine_torsions)
     except AgentError as exc:
         # keep the converted cell for inspection when preparation fails
         root.mkdir(parents=True, exist_ok=True)
@@ -459,9 +461,12 @@ def recharge_fragment(work, cell, nb, classes, chosen, types, limit=F.CHARGE_RES
                                 residual_e_per_atom=per_atom)
 
 
-def parameterize(big, nb, classes, bonds, amber):
+def parameterize(big, nb, classes, bonds, amber, imine_torsions=False):
     """Fragment charges, GAFF2 types and bonded parameters, with the checks that
-    depend on neither geometry nor charges (ATTN terms, bond-type pairs)."""
+    depend on neither geometry nor charges (ATTN terms, bond-type pairs).
+    imine_torsions: replace the imine C=N and N-aryl torsions in fragment.frcmod with
+    GAFF2 terms of the right bond order (F.imine_torsions); parmchk2's file is kept as
+    fragment_parmchk2.frcmod."""
     chosen, levels = fragment_charges(big, nb, classes, amber)
     _run(['parmchk2', '-i', 'fragment_bcc.mol2', '-f', 'mol2', '-o', 'fragment.frcmod', '-s', '2'],
          amber, 'parmchk2.log')
@@ -470,6 +475,23 @@ def parameterize(big, nb, classes, bonds, amber):
         raise AgentError('parmchk2 could not find reliable parameters for some terms (marked ATTN).',
                          stage='parameterization', where=amber / 'fragment.frcmod',
                          details=[l.strip() for l in frcmod.splitlines() if 'ATTN' in l.upper()][:5])
+    fragment_types = [t for _, t, _ in F.read_mol2_atoms(amber / 'fragment_bcc.mol2')]
+    fragment_bonds = [tuple(b) for b in chosen['frag']['bonds']]
+    substituted = []
+    if imine_torsions:
+        torsions = (F.bonded_terms(len(fragment_types), fragment_bonds, fragment_types)['torsion']
+                    | F.bonded_terms(big.n, bonds, chosen['types'])['torsion'])
+        terms = F.imine_torsions(torsions)
+        if terms:
+            shutil.copy(amber / 'fragment.frcmod', amber / 'fragment_parmchk2.frcmod')
+            frcmod = F.replace_torsions(frcmod, terms)
+            (amber / 'fragment.frcmod').write_text(frcmod)
+            substituted = [dict(torsion='-'.join(t), gaff2_term=src, terms=[list(f) for f in fourier])
+                           for t, (fourier, src) in sorted(terms.items())]
+            n_cn = sum(1 for _, src in terms.values() if src == F.IMINE_CN[1])
+            chosen['notes'].append(f'NOTE: imine torsions from GAFF2 terms of the right bond order: {n_cn} C=N '
+                                   f'({F.IMINE_CN[1]}), {len(terms) - n_cn} N-aryl ({F.IMINE_N_ARYL[1]}); '
+                                   'parmchk2\'s file kept as fragment_parmchk2.frcmod')
     mismatches = F.type_pair_check(classes, chosen['types'], bonds, chosen['frag'], amber / 'fragment_bcc.mol2',
                                    cap_shell=chosen['shell'])
     if mismatches:
@@ -479,15 +501,13 @@ def parameterize(big, nb, classes, bonds, amber):
                          stage='parameterization', where=amber / 'fragment_bcc.mol2', details=mismatches[:5],
                          fix='check the bond types in fragment_bcc.mol2; a larger fragment (a bigger supercell '
                              'or cut shell) may show the missing pairs.')
-    fragment_types = [t for _, t, _ in F.read_mol2_atoms(amber / 'fragment_bcc.mol2')]
-    uncovered = F.term_coverage(bonds, chosen['types'], [tuple(b) for b in chosen['frag']['bonds']],
-                                fragment_types)
+    uncovered = F.term_coverage(bonds, chosen['types'], fragment_bonds, fragment_types)
     if uncovered:       # only when the types could not be copied per atom (transfer's fallback)
         chosen['notes'].append(f'NOTE: {len(uncovered)} bonded term(s) of the cell have type combinations '
                                'the fragment does not contain (e.g. ' + uncovered[0].split(' is ')[0] + '); '
                                'their parameters come from GAFF2 alone')
     return dict(chosen=chosen, levels=levels, types=chosen['types'], charges=chosen['charges'],
-                notes=chosen['notes'], frcmod=frcmod, uncovered=uncovered)
+                notes=chosen['notes'], frcmod=frcmod, uncovered=uncovered, imine_torsions=substituted)
 
 
 def leap_errors(log):
@@ -566,7 +586,8 @@ def write_inputs(work, cell, types, residue, prmtop, inpcrd, temperature, cutoff
 
 
 def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure, residue,
-             temperature, periodic, seed, recharge=0, launcher=None, anneal_settings=None):
+             temperature, periodic, seed, recharge=0, launcher=None, anneal_settings=None,
+             imine_torsions=False):
     side = np.diag(big.M)
     nb = F.bond_graph(big)
     F.check_valence(big, nb)
@@ -578,7 +599,7 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
     root.mkdir(parents=True)
     amber = root / 'amber'
     amber.mkdir()
-    par = parameterize(big, nb, classes, bonds, amber)
+    par = parameterize(big, nb, classes, bonds, amber, imine_torsions)
     chosen, frag, types, charges, notes_q = (par['chosen'], par['chosen']['frag'], par['types'],
                                              par['charges'], par['notes'])
     fc = Counter(frag['el'])
@@ -686,6 +707,7 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
         checks=dict(type_pairs='pass', bond_lengths=bond_rows, bond_length_warnings=bond_warnings,
                     bond_length_limit_A=F.BOND_LENGTH_WARNING_A, parmchk2_penalties=penalties,
                     penalty_threshold=F.PENALTY_REPORT),
+        imine_torsions=dict(requested=bool(imine_torsions), replaced=par['imine_torsions']),
         tleap_warning_count=match, card_warnings=list(result.warnings),
         temperature_K=temperature, ensemble='NVT', cutoff_radius_A=cutoff,
         damping_wolf_per_A=damping, electrostatics_choice=notes_e, forcefield_files=['input.prm', psf.name],
@@ -712,6 +734,9 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
                                 + (' (worst first; all in the record):' if penalties else '')),
             *[('', f'{p["section"].lower():<9}{p["term"]:<16}penalty {p["penalty"]:>6.1f}, from {p["source"]}')
               for p in penalties[:6]],
+            *([('imine torsions', f'{len(par["imine_torsions"])} torsion type(s) from GAFF2 terms of the right '
+                                  f'bond order (C=N: {F.IMINE_CN[1]}; N-aryl: {F.IMINE_N_ARYL[1]})')]
+              if imine_torsions else []),
             ('electrostatics', notes_e[0]),
             *[('', n) for n in notes_e[1:]],
             ('ensemble', f'NVT {temperature:g} K; Maxwell-Boltzmann velocities, seed {seed}'),

@@ -764,6 +764,9 @@ def main():
     f.add_argument('--cutoff', type=float,
                    help='A (default: largest the box allows, at most 12; replicate below 10)')
     f.add_argument('--damping-wolf', type=float, help='1/A (default: 3 / cutoff)')
+    f.add_argument('--imine-torsions', action='store_true',
+                   help='imine C=N and N-aryl torsions from GAFF2 terms of the right bond order (X -c2-n2-X, '
+                        'ca-ca-ne-c2) instead of parmchk2\'s single-bond and zero terms (under test)')
     p = subs.add_parser('prepare')
     p.add_argument('--smiles', help='Mode 1: SMILES of one neutral molecule (RDKit -> GAFF2 via AmberTools)')
     p.add_argument('--output', required=True, type=Path)
@@ -907,7 +910,8 @@ def _dispatch(parser, a):
         from .framework_prepare import prepare_framework
         prepare_framework(a.structure, a.output, supercell=a.supercell, seed=a.seed,
                           residue=a.residue, temperature=a.temperature, cutoff=a.cutoff,
-                          damping=a.damping_wolf, recharge=a.recharge, launcher=a.launcher)
+                          damping=a.damping_wolf, recharge=a.recharge, launcher=a.launcher,
+                          imine_torsions=a.imine_torsions)
         return
     if a.phase == 'check-env':
         from .check_env import check_environment
