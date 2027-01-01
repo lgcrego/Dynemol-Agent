@@ -1679,45 +1679,74 @@ def bond_length_check(prmtop, cell, classes, limit=BOND_LENGTH_WARNING_A):
     return rows, warnings
 
 
-# GAFF2 gaps at imine links (gaff2.dat of Amber 24):
-#  - It has no torsion for the C=N double bond of a conjugated chain (ce=nf, cf=ne), so parmchk2
-#    copies X -ce-ne-X / X -cf-nf-X, which gaff2.dat marks 'single bond' (1.6 over 2 paths). Its
-#    own C=N double bond term is X -c2-n2-X (8.3 over 2 paths, from parm99); a conjugated C=C
-#    (X -ce-cf-X) gets the same term as an isolated one (X -c2-c2-X).
-#  - The bond from an aryl ring to the imine N falls to the zero wildcards X -ca-ne-X / X -ca-nf-X;
-#    gaff2.dat describes the same link with the imine carbon typed c2 as ca-ca-ne-c2 (0.87, twofold).
-# Both terms were refitted to relaxed PBE0-D3(BJ)/def2-TZVP scans of N-benzylideneaniline (PhCH=NPh,
-# typed ce=nf as in the COFs), by rescanning GAFF2 with the candidate terms:
-#  - C=N: the X -c2-n2-X form with 17 over 2 paths (GAFF2: 8.3); rms 0.28 kcal/mol over the twist
-#    180-135 deg (at 120 deg and beyond PBE0 inverts the nitrogen instead of twisting).
-#  - N-aryl: 0.80 twofold (phase 180) plus 0.25 fourfold (phase 0) per path; rms 0.04 kcal/mol over
-#    0-90 deg, minimum 42 deg (PBE0 41.6).
-# The azine C=N (ce=nf bonded to N) takes the imine value; it was not fitted separately.
-CN_DOUBLE = (frozenset(('ce', 'nf')), frozenset(('cf', 'ne')))
-IMINE_CN = (((2, 17.0, 180.0, 2.0),), 'PBE0 fit, X -c2-n2-X form')
-IMINE_N_ARYL = (((1, 0.80, 180.0, 2.0), (1, 0.25, 0.0, 4.0)), 'PBE0 fit, twofold + fourfold')
-
-
-def imine_torsions(torsions):
-    """Terms fitted to PBE0 for the imine torsions among `torsions` (type 4-tuples, as
-    bonded_terms gives them): {torsion: (Fourier terms (idivf, pk, phase, pn), source)}.
-    C=N double bond (ce=nf, cf=ne) at the centre -> IMINE_CN; aryl carbon (ca) bonded to the
-    imine N, with the imine carbon as the outer atom -> IMINE_N_ARYL."""
-    out = {}
-    for t in torsions:
-        if frozenset(t[1:3]) in CN_DOUBLE:
-            out[t] = IMINE_CN
-        elif any(j == 'ca' and k in ('ne', 'nf') and frozenset((k, l)) in CN_DOUBLE
-                 for _, j, k, l in (t, t[::-1])):
-            out[t] = IMINE_N_ARYL
-    return out
-
-
 FRCMOD_SECTIONS = ('MASS', 'BOND', 'ANGLE', 'ANGL', 'DIHE', 'IMPROPER', 'NONBON')
 
 
 def _dihe_key(line):
     return tuple(x.strip() for x in line[:11].split('-'))
+
+
+# COF parameter sets (dynemol_agent/data/cof/*.frcmod): torsions fitted to reference data for
+# framework linkages that GAFF2/parmchk2 describe badly. Each set is a frcmod file with a DIHE
+# section only; type patterns may use X for any type at any position, and consecutive lines with
+# the same pattern are the Fourier terms of one torsion (negative periodicity: more follow).
+COF_PARAMETERS = Path(__file__).resolve().parent / 'data' / 'cof'
+
+
+def read_parameter_set(path):
+    """A COF parameter set: dict(name, remark, torsions={pattern 4-tuple: (Fourier terms
+    (idivf, pk, phase, |pn|), ...)}). Only DIHE entries are supported."""
+    path = Path(path)
+    lines = path.read_text().splitlines()
+    torsions, section, last = {}, None, None
+    for n, line in enumerate(lines[1:], 2):
+        head = line.strip().upper()
+        if head in FRCMOD_SECTIONS:
+            section = head
+            continue
+        if not line.strip():
+            continue
+        if section != 'DIHE':
+            raise ValueError(f'{path.name}:{n}: only DIHE entries are supported in COF parameter sets')
+        key = _dihe_key(line)
+        f = line[11:].split()
+        idivf, pk, phase, pn = int(f[0]), float(f[1]), float(f[2]), float(f[3])
+        if len(key) != 4:
+            raise ValueError(f'{path.name}:{n}: not a torsion entry')
+        if last is not None and last[0] == key and last[1] < 0:
+            torsions[key] = torsions[key] + ((idivf, pk, phase, abs(pn)),)
+        elif key in torsions:
+            raise ValueError(f'{path.name}:{n}: {"-".join(key)} given twice')
+        else:
+            torsions[key] = ((idivf, pk, phase, abs(pn)),)
+        last = (key, pn)
+    if last is not None and last[1] < 0:
+        raise ValueError(f'{path.name}: the last term of {"-".join(last[0])} has a negative periodicity')
+    return dict(name=path.stem, remark=lines[0].strip() if lines else '', torsions=torsions)
+
+
+def cof_parameter_sets(directory=COF_PARAMETERS):
+    """Every parameter set in `directory`, by name."""
+    return [read_parameter_set(f) for f in sorted(Path(directory).glob('*.frcmod'))]
+
+
+def _pattern_matches(pattern, torsion):
+    return any(all(p in ('X', t) for p, t in zip(pattern, tt)) for tt in (torsion, torsion[::-1]))
+
+
+def match_cof_parameters(torsions, sets):
+    """{torsion: (Fourier terms, 'set pattern')} for the torsions (type 4-tuples) that a set
+    entry matches. A torsion matched by two entries is an error: the sets must not overlap."""
+    out = {}
+    for t in torsions:
+        hits = [(fourier, f'{s["name"]} {"-".join(pat)}') for s in sets
+                for pat, fourier in s['torsions'].items() if _pattern_matches(pat, t)]
+        if len(hits) > 1:
+            raise ValueError(f'torsion {"-".join(t)} is matched by more than one COF parameter entry: '
+                             + ', '.join(src for _, src in hits))
+        if hits:
+            out[t] = hits[0]
+    return out
 
 
 def replace_torsions(text, terms):
@@ -1731,7 +1760,7 @@ def replace_torsions(text, terms):
         for n, (idivf, pk, phase, pn) in enumerate(fourier):
             pn = -abs(pn) if n < len(fourier) - 1 else abs(pn)   # negative: more terms follow
             rows.append(f'{name}{idivf:4d}{pk:9.3f}{phase:14.3f}{pn:16.3f}      '    # parmchk2's layout
-                        f'{source} (dynemol-agent imine torsion)')
+                        f'{source} (dynemol-agent COF parameters)')
     out, section, done = [], None, False
     for line in text.splitlines():
         head = line.strip().upper()

@@ -247,9 +247,9 @@ def check_elements(el):
 
 def prepare_framework(structure, output, *, supercell=None, residue='COF', temperature=300.,
                       cutoff=None, damping=None, seed=None, recharge=1, launcher=None,
-                      anneal_settings=None, imine_torsions=False):
+                      anneal_settings=None, cof_parameters=True):
     """recharge: relax-and-recharge passes (0: charges at the input geometry, no Dynemol run).
-    imine_torsions: GAFF2 terms of the right bond order for imine C=N and N-aryl torsions
+    cof_parameters: apply the COF parameter sets (dynemol_agent/data/cof) to matching torsions
     (parameterize)."""
     root = Path(output).resolve()
     if root.exists():
@@ -298,7 +298,7 @@ def prepare_framework(structure, output, *, supercell=None, residue='COF', tempe
     try:
         return _prepare(root, source, big, notes + notes_p, reps, cutoff, damping, notes_e,
                         structure, residue, temperature, periodic, seed, recharge, launcher,
-                        anneal_settings or AnnealSettings(), imine_torsions)
+                        anneal_settings or AnnealSettings(), cof_parameters)
     except AgentError as exc:
         # keep the converted cell for inspection when preparation fails
         root.mkdir(parents=True, exist_ok=True)
@@ -461,11 +461,11 @@ def recharge_fragment(work, cell, nb, classes, chosen, types, limit=F.CHARGE_RES
                                 residual_e_per_atom=per_atom)
 
 
-def parameterize(big, nb, classes, bonds, amber, imine_torsions=False):
+def parameterize(big, nb, classes, bonds, amber, cof_parameters=True):
     """Fragment charges, GAFF2 types and bonded parameters, with the checks that
     depend on neither geometry nor charges (ATTN terms, bond-type pairs).
-    imine_torsions: replace the imine C=N and N-aryl torsions in fragment.frcmod with
-    GAFF2 terms of the right bond order (F.imine_torsions); parmchk2's file is kept as
+    cof_parameters: replace the torsions of fragment.frcmod that a COF parameter set matches
+    (F.cof_parameter_sets, F.match_cof_parameters); parmchk2's file is kept as
     fragment_parmchk2.frcmod."""
     chosen, levels = fragment_charges(big, nb, classes, amber)
     _run(['parmchk2', '-i', 'fragment_bcc.mol2', '-f', 'mol2', '-o', 'fragment.frcmod', '-s', '2'],
@@ -477,21 +477,26 @@ def parameterize(big, nb, classes, bonds, amber, imine_torsions=False):
                          details=[l.strip() for l in frcmod.splitlines() if 'ATTN' in l.upper()][:5])
     fragment_types = [t for _, t, _ in F.read_mol2_atoms(amber / 'fragment_bcc.mol2')]
     fragment_bonds = [tuple(b) for b in chosen['frag']['bonds']]
-    substituted = []
-    if imine_torsions:
+    substituted, sets = [], []
+    if cof_parameters:
         torsions = (F.bonded_terms(len(fragment_types), fragment_bonds, fragment_types)['torsion']
                     | F.bonded_terms(big.n, bonds, chosen['types'])['torsion'])
-        terms = F.imine_torsions(torsions)
+        try:
+            sets = F.cof_parameter_sets()
+            terms = F.match_cof_parameters(torsions, sets)
+        except ValueError as exc:
+            raise AgentError(f'The COF parameter sets cannot be applied: {exc}', stage='parameterization',
+                             where=F.COF_PARAMETERS) from None
         if terms:
             shutil.copy(amber / 'fragment.frcmod', amber / 'fragment_parmchk2.frcmod')
             frcmod = F.replace_torsions(frcmod, terms)
             (amber / 'fragment.frcmod').write_text(frcmod)
             substituted = [dict(torsion='-'.join(t), source=src, terms=[list(f) for f in fourier])
                            for t, (fourier, src) in sorted(terms.items())]
-            n_cn = sum(1 for _, src in terms.values() if src == F.IMINE_CN[1])
-            chosen['notes'].append(f'NOTE: imine torsions fitted to PBE0 (N-benzylideneaniline): {n_cn} C=N, '
-                                   f'{len(terms) - n_cn} N-aryl; '
-                                   'parmchk2\'s file kept as fragment_parmchk2.frcmod')
+            used = sorted({src.split()[0] for _, src in terms.values()})
+            chosen['notes'].append(f'NOTE: {len(terms)} torsion type(s) from COF parameter set(s) '
+                                   f'{", ".join(used)} (dynemol_agent/data/cof); parmchk2\'s file kept as '
+                                   'fragment_parmchk2.frcmod')
     mismatches = F.type_pair_check(classes, chosen['types'], bonds, chosen['frag'], amber / 'fragment_bcc.mol2',
                                    cap_shell=chosen['shell'])
     if mismatches:
@@ -507,7 +512,8 @@ def parameterize(big, nb, classes, bonds, amber, imine_torsions=False):
                                'the fragment does not contain (e.g. ' + uncovered[0].split(' is ')[0] + '); '
                                'their parameters come from GAFF2 alone')
     return dict(chosen=chosen, levels=levels, types=chosen['types'], charges=chosen['charges'],
-                notes=chosen['notes'], frcmod=frcmod, uncovered=uncovered, imine_torsions=substituted)
+                notes=chosen['notes'], frcmod=frcmod, uncovered=uncovered, cof_sets=[s['name'] for s in sets],
+                cof_replaced=substituted)
 
 
 def leap_errors(log):
@@ -587,7 +593,7 @@ def write_inputs(work, cell, types, residue, prmtop, inpcrd, temperature, cutoff
 
 def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure, residue,
              temperature, periodic, seed, recharge=0, launcher=None, anneal_settings=None,
-             imine_torsions=False):
+             cof_parameters=True):
     side = np.diag(big.M)
     nb = F.bond_graph(big)
     F.check_valence(big, nb)
@@ -599,7 +605,7 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
     root.mkdir(parents=True)
     amber = root / 'amber'
     amber.mkdir()
-    par = parameterize(big, nb, classes, bonds, amber, imine_torsions)
+    par = parameterize(big, nb, classes, bonds, amber, cof_parameters)
     chosen, frag, types, charges, notes_q = (par['chosen'], par['chosen']['frag'], par['types'],
                                              par['charges'], par['notes'])
     fc = Counter(frag['el'])
@@ -707,7 +713,7 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
         checks=dict(type_pairs='pass', bond_lengths=bond_rows, bond_length_warnings=bond_warnings,
                     bond_length_limit_A=F.BOND_LENGTH_WARNING_A, parmchk2_penalties=penalties,
                     penalty_threshold=F.PENALTY_REPORT),
-        imine_torsions=dict(requested=bool(imine_torsions), replaced=par['imine_torsions']),
+        cof_parameters=dict(applied=bool(cof_parameters), sets=par['cof_sets'], replaced=par['cof_replaced']),
         tleap_warning_count=match, card_warnings=list(result.warnings),
         temperature_K=temperature, ensemble='NVT', cutoff_radius_A=cutoff,
         damping_wolf_per_A=damping, electrostatics_choice=notes_e, forcefield_files=['input.prm', psf.name],
@@ -734,9 +740,10 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
                                 + (' (worst first; all in the record):' if penalties else '')),
             *[('', f'{p["section"].lower():<9}{p["term"]:<16}penalty {p["penalty"]:>6.1f}, from {p["source"]}')
               for p in penalties[:6]],
-            *([('imine torsions', f'{len(par["imine_torsions"])} torsion type(s) fitted to PBE0 '
-                                  '(C=N and N-aryl of N-benzylideneaniline)')]
-              if imine_torsions else []),
+            ('COF parameters', (f'{len(par["cof_replaced"])} torsion type(s) from '
+                                + (', '.join(sorted({r['source'].split()[0] for r in par['cof_replaced']}))
+                                   or 'no set (none matches)') + ' (dynemol_agent/data/cof)')
+                               if cof_parameters else 'off (--no-cof-parameters): GAFF2/parmchk2 terms only'),
             ('electrostatics', notes_e[0]),
             *[('', n) for n in notes_e[1:]],
             ('ensemble', f'NVT {temperature:g} K; Maxwell-Boltzmann velocities, seed {seed}'),

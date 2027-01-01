@@ -1,7 +1,7 @@
 # Test inventory
 
 All paths are under `tests/`. Every `test_*.py` file holds tests that pytest collects
-(`python3 -m pytest -q tests`, 275 tests; `unittest discover` finds only the 159 written as
+(`python3 -m pytest -q tests`, 277 tests; `unittest discover` finds only the 159 written as
 `unittest` classes). The scientific validation scripts (`validate_*.py`) are run explicitly and need the
 local Dynemol environment. Tests removed in the
 December 2026 cleanup (Kalman filter, adaptive and multiscale controllers, interventions,
@@ -31,8 +31,8 @@ replay) are available at the git tag `pre-cleanup`.
 | `test_thermalization.py` | pilot, extensions, budget, production check (internal T judged with the window: 30 ps mean, jump guard, drift) |
 | `test_thermal_groups.py` | DWFF water mixed with ordinary molecules: thermal groups (water atoms as groups) in topology, warm start, internal-T reassignment (water untouched), metadata `thermal_groups`, rolling window; pure DWFF has no internal motion |
 | `test_conserved_dof.py` | Dynemol's `conserved_dof` in the temperature normalization: atomic 3N − 3, molecular split, older runs without it, invalid values |
-| `test_framework.py` | framework geometry and chemistry: cell reading (PDB, CIF, XYZ), orthorhombic cell search, periodicity, bond graph, symmetry classes, fragment cutting (imine caps, keto-enamine exocyclic double bonds), connectivity bond types (nitriles, alkynes, allene, CO₂, fused rings, odd rings: pyrrole, thiophene, porphyrin), paired GAFF2 types, per-atom types copied from antechamber's typing of a porphyrin fragment (DhaTph-COF, real data), bonded-term coverage, imine torsion substitutions (selection, frcmod rewrite on TAPB-PDA's real parmchk2 output), torsion and ring-tilt changes, local-geometry change |
-| `test_framework_prepare.py` | `prepare-framework` end to end with model AmberTools and Dynemol: charge convergence, AM1-BCC chain, relax and recharge, iteration, warnings, stops (type change, missing launcher, unsupported elements), LEaP's error reasons and the cause of missing parameters, the --imine-torsions record, input-geometry and another-pass notes |
+| `test_framework.py` | framework geometry and chemistry: cell reading (PDB, CIF, XYZ), orthorhombic cell search, periodicity, bond graph, symmetry classes, fragment cutting (imine caps, keto-enamine exocyclic double bonds), connectivity bond types (nitriles, alkynes, allene, CO₂, fused rings, odd rings: pyrrole, thiophene, porphyrin), paired GAFF2 types, per-atom types copied from antechamber's typing of a porphyrin fragment (DhaTph-COF, real data), bonded-term coverage, COF parameter sets (the shipped imine set, reading checks and overlaps, torsion selection, frcmod rewrite on TAPB-PDA's real parmchk2 output), torsion and ring-tilt changes, local-geometry change |
+| `test_framework_prepare.py` | `prepare-framework` end to end with model AmberTools and Dynemol: charge convergence, AM1-BCC chain, relax and recharge, iteration, warnings, stops (type change, missing launcher, unsupported elements), LEaP's error reasons and the cause of missing parameters, the COF parameter record (on by default, --no-cof-parameters), input-geometry and another-pass notes |
 | `test_framework_thermalize.py` | framework NVT route (engine mocked): window screening of temperature and potential energy, pilot, extensions, budget, repeated production check, broken-bond stop, no overwrite, `run-all` dispatch and hand-off |
 | `test_extended_equilibration.py` | NPT screening on synthetic runs: equilibrated, hot internal temperature, atomic, inconsistent kinetic energy, legacy (no metadata), frozen atoms, too short |
 | `test_workflow_history.py` | workflow history saved and reloaded unchanged |

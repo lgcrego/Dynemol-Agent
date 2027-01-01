@@ -122,13 +122,14 @@ dynemol-agent run-all --help
 dynemol-agent prepare-framework --help
 ```
 
-The suite has 275 tests and runs with pytest (installed by `requirements.txt`, or `pip install -e '.[test]'`). Do not use `python3 -m unittest discover`: it finds only the 159 tests written as `unittest` classes and silently skips the others, all the framework tests among them. Tests that need RDKit or ParmEd are skipped where these are missing. With the full environment none is skipped. This checks the Python layer, not the external programs or the physics.
+The suite has 277 tests and runs with pytest (installed by `requirements.txt`, or `pip install -e '.[test]'`). Do not use `python3 -m unittest discover`: it finds only the 159 tests written as `unittest` classes and silently skips the others, all the framework tests among them. Tests that need RDKit or ParmEd are skipped where these are missing. With the full environment none is skipped. This checks the Python layer, not the external programs or the physics.
 
 ## 3. Repository organization
 
 | Path | Purpose |
 |---|---|
 | `dynemol_agent/` | Python package (28 modules) implementing preparation, execution, analysis and control for liquids and frameworks |
+| `dynemol_agent/data/cof/` | COF parameter sets: one frcmod file per set, torsions fitted to reference data for framework linkages (imine C=N and N-aryl, fitted to PBE0; §10.7) |
 | `tests/` | Regression tests and explicit scientific validation scripts |
 | `tests/fixtures/` | Reference topologies and coordinates: CLB impropers, CLB relaxation data, and a framework cell (`frameworks/atfg_ketoenamine.xyz`) |
 | `overrides/` | Validated supplementary GAFF2 parameters (`DMS.frcmod` for DMSO), suggested by name when needed |
@@ -582,7 +583,7 @@ dynemol-agent run-all --output RUN --launcher run-dynemol.sh   # NVT route (§10
 | `--supercell N …` | Replication of the orthorhombic cell, one number per periodic axis; default: fewest atoms for a 10–12 Å cutoff |
 | `--cutoff` | Å; default: the longest the box allows, at most 12 Å; the cell is replicated below 10 Å |
 | `--damping-wolf` | Wolf damping α in 1/Å; default 3/cutoff (α·R_c = 3) |
-| `--imine-torsions` | Under test, off by default. Imine torsions fitted to relaxed PBE0-D3(BJ)/def2-TZVP scans of N-benzylideneaniline (PhCH=NPh) instead of parmchk2's terms. The C=N double bond of a conjugated chain (`ce=nf`, `cf=ne`), for which GAFF2 has no torsion and parmchk2 copies the single-bond `X -ce-ne-X`/`X -cf-nf-X` (1.6 over 2 paths), takes 17 over 2 paths in the `X -c2-n2-X` form (GAFF2's own C=N term is 8.3); the aryl–N bond, which falls to the zero wildcard `X -ca-ne-X`, takes 0.80 twofold + 0.25 fourfold per path (minimum 42°, PBE0 41.6°). rms against PBE0: 0.28 kcal/mol (C=N, 180–135°) and 0.04 kcal/mol (N-aryl, 0–90°). The azine C=N takes the imine value. parmchk2's file is kept as `amber/fragment_parmchk2.frcmod`; `preparation.json` lists the replaced torsions (`imine_torsions`) |
+| `--no-cof-parameters` | Do not apply the COF parameter sets (§10.7); use GAFF2/parmchk2 terms only. By default every set in `dynemol_agent/data/cof` is applied to the torsions it matches |
 | `--temperature` | K; 300 (card target and Maxwell–Boltzmann velocities) |
 | `--seed` | Seed of the velocities and of the annealing displacement; printed and recorded |
 | `--residue` | Residue name of the framework; `COF` |
@@ -678,12 +679,13 @@ The fallback was needed for 4pe-1p, where antechamber's bondtype made a phenyl r
 
 `amber/periodic.mol2` holds every bond, including those across the boundary; tleap with `set COF box` gives the prmtop (its long-bond warnings for the crossing bonds are expected). `export_dynemol` writes `input.prm` (with `FF-sets 2 2.0 1.2`, the GAFF2 1–4 rules) and `COF.psf`; `input.pdb` uses the GAFF2 types as atom names.
 
-The checks, all in `preparation.json` under `checks`:
+The checks, all in `preparation.json` under `checks`, and the COF parameters (`cof_parameters`):
 
 - **Bond types.** Every bond of the cell must have a (class, type) pair that occurs among the fragment's interior bonds (both atoms beyond the cap shell). Otherwise preparation stops.
 - **Parameters.** LEaP stops on any bond, angle or torsion without parameters; the console shows its reasons (`Could not find angle parameter for atom types: …`, `No torsion terms for atom types: …`). With per-atom types copied from the fragment this cannot happen; after the per-class fallback, the message also says how many bonded terms of the cell have type combinations the fragment does not contain.
 - **Bond lengths.** GAFF2 equilibrium lengths from the prmtop are compared with the relaxed geometry, per class pair; a difference above 0.03 Å is reported as a warning. A wrong bond-order type typically shows as about 0.1 Å. A smaller excess on many bonds of one kind can mean the cell holds them stretched (ATFG-COF's N–N, 0.035 Å, at the Materials Studio cell).
-- **Estimated terms.** Terms that parmchk2 estimated by analogy with a penalty score above 100 and that the cell actually uses are listed, worst first (the console shows six). They are not an error, but they mark the parameters that set ring rotations and are worth checking against DFT scans: in the imine frameworks the C=N torsions (`ca-cf-ne-ca`, `ca-ce-nf-ca`) are such estimates, copied from a single-bond term (§10.14).
+- **Estimated terms.** Terms that parmchk2 estimated by analogy with a penalty score above 100 and that the cell actually uses are listed, worst first (the console shows six). They are not an error, but they mark the parameters that set ring rotations and are worth checking against DFT scans: terms replaced by a COF parameter set no longer appear here.
+- **COF parameter sets.** Torsions that GAFF2/parmchk2 describe badly at framework linkages are replaced by terms fitted to reference data, kept in `dynemol_agent/data/cof`, one frcmod file per set with a `DIHE` section only; consecutive lines with the same pattern are the Fourier terms of one torsion. Only terms fitted against reference data and checked on a real framework belong there. Entries match by GAFF2 type patterns with `X` wildcards; GAFF2's paired types make them specific (`cf`/`ne`, `ce`/`nf`: a double bond). The matched terms are written into `amber/fragment.frcmod` for the framework's own torsion types; parmchk2's file is kept as `fragment_parmchk2.frcmod`, and `preparation.json` lists the sets read and every torsion replaced (`cof_parameters`). Two entries matching one torsion stop the preparation. The set shipped now, `imine_pbe0`, fits PBE0-D3(BJ)/def2-TZVP relaxed scans of N-benzylideneaniline: the imine C=N double bond, for which parmchk2 copies a single-bond term (1.6 over 2 paths), takes 17 over 2 paths in GAFF2's `X -c2-n2-X` form (GAFF2: 8.3), rms 0.28 kcal/mol over 180–135°; the aryl–N bond, a zero wildcard in GAFF2, takes 0.80 twofold + 0.25 fourfold per path, rms 0.04 kcal/mol over 0–90°, minimum 42° (PBE0 41.6°). In TAPB-PDA it gives an N-aryl twist of 43.5° at 0 K (PBE0 44.7°; 88.6° without it) and halves the thermal C=N twist at 300 K. The azine C=N takes the imine value; it was not fitted separately. `--no-cof-parameters` switches the sets off.
 
 ### 10.8 Relaxation and recharge (`--recharge N`)
 
@@ -738,6 +740,7 @@ box              36.720 x 31.800 x 30.000 A, supercell 2x1x1, 240 atoms,
 bond types       every cell bond type pair occurs in the fragment interior
 bond lengths     GAFF2 r0 vs relaxed: largest |r0 - r| 0.020 A (0 above 0.03 A)
 estimated terms  3 parmchk2 term(s) with penalty > 100 (worst first) ...
+COF parameters   3 torsion type(s) from imine_pbe0 (dynemol_agent/data/cof)
 ```
 
 What to look at, in order:
@@ -751,7 +754,8 @@ What to look at, in order:
 | `recharge`, torsion / ring tilt | a few degrees to ~20° | tens of degrees: a ring rotated or flipped; compare with DFT (§10.14) |
 | `input geometry` | 0.01–0.02 Å rms | above 0.03 Å: an unrelaxed input |
 | `bond lengths` | no line above 0.03 Å | a warning: a wrong bond type (~0.1 Å) or a strained cell |
-| `estimated terms` | listed for review | N-aryl and ring–ring torsions with high penalties |
+| `estimated terms` | listed for review | ring–ring torsions with high penalties |
+| `COF parameters` | the expected linkages replaced (TAPB-PDA: 3 torsion types, 2 C=N and 1 N-aryl) | `no set (none matches)` for a framework whose linkage a set covers: check its GAFF2 types |
 
 ### 10.11 Relaxation and thermalization of frameworks
 
@@ -791,13 +795,14 @@ RUN/
   card.inpt             NVT card (§10.9)
   velocity_MM.inpt      Maxwell-Boltzmann velocities
   preparation.json      the record: conversion, fragment, charge_convergence,
-                        annealing, recharge, geometry_change, checks, file hashes
+                        annealing, recharge, geometry_change, checks, cof_parameters, file hashes
   forcefield/           input.prm, COF.psf
   framework_cell.pdb    only after a failure: the converted cell
   amber/
     fragment_01/ ...    one directory per fragment tried
     fragment.mol2, fragment.json, fragment_bcc.mol2, fragment.frcmod
                         the chosen fragment: classes and caps, charges, terms
+    fragment_parmchk2.frcmod   parmchk2's terms, when a COF parameter set replaced some
     periodic.mol2, tleap.in, tleap.log, COF.prmtop, COF.inpcrd
                         topology at the input geometry
     recharge_01/ ...    per pass: recut fragment, charges, new topology
@@ -819,7 +824,7 @@ The final force field comes from the last `recharge_NN` (or from `amber/` with `
 | ab-cof | azine | PBE0 monolayer | long-wavelength ripple, 1.4 Å rms |
 | COF-CN | imine, nitrile pendant | monolayer | one ring in three rotates 78° |
 | 4pe-1p | imine, tetraphenylethylene | PBE0 monolayer | needed the connectivity bond types and per-atom paired types |
-| tapb, tti, t-cof, tzba | imine | PBE0 and CIF monolayers; t-cof 2×1 supercell | N-aryl twists 45–90°; tzba from an idealized CIF (input-geometry NOTE) |
+| tapb, tti, t-cof, tzba | imine | PBE0 and CIF monolayers; t-cof 2×1 supercell | N-aryl twists 45–90° without COF parameters (TAPB-PDA 43.5° with them, PBE0 44.7°); tzba from an idealized CIF (input-geometry NOTE) |
 | ATFG-COF | β-ketoenamine (Tp + hydrazine), N–H added | CIF AA stack, 1008 atoms | cut at C–N; slow charge convergence; strained N–N |
 | AEM-COF-1 | boronate ester, alkyne | CIF | stopped at the input (boron) |
 | CC-TAPH-COF | | oblique CIF | refused: oblique cell, and a damaged CIF |
@@ -831,7 +836,7 @@ The final force field comes from the last `recharge_NN` (or from `amber/` with `
 - **Cells.** Oblique lattices and stacking offsets that do not repeat within three layers have no orthorhombic supercell within 0.1° and are refused; straining the cell is not offered.
 - **Missing hydrogens are not detected** when the structure without them is still valence-complete (§10.3).
 - **Charges** come from a capped gas-phase fragment of one layer: interlayer polarization in stacks is not included.
-- **Imine torsions.** With GAFF2 as parmchk2 completes it, the C=N double bond of an imine (`ce=nf`, `cf=ne`) takes a single-bond term (`ca-cf-ne-ca` / `ca-ce-nf-ca`, penalties 312–492) and is about ten times softer than in a PBE0 scan of PhCH=NPh, and the aryl–N bond has no torsion at all (zero wildcard `X -ca-ne-X`), so its ring turns perpendicular: 45–90° in every imine framework tested, against 42° in the PBE0 scan, 45° in the converged PBE0 TAPB-PDA monolayer and 40–55° in crystals of N-benzylideneanilines. `--imine-torsions` replaces both with terms fitted to PBE0 (§10.2); it is under test and off by default. Monolayers optimized from a perfectly flat start can be PBE0 saddle points (TAPB-PDA is 0.92 eV per cell lower with twisted rings), so a flat DFT reference is not proof that the rings are coplanar.
+- **Imine torsions.** With GAFF2 as parmchk2 completes it, the C=N double bond of an imine (`ce=nf`, `cf=ne`) takes a single-bond term (`ca-cf-ne-ca` / `ca-ce-nf-ca`, penalties 312–492) and is about ten times softer than in a PBE0 scan of PhCH=NPh, and the aryl–N bond has no torsion at all (zero wildcard `X -ca-ne-X`), so its ring turns perpendicular: 45–90° in every imine framework tested, against 42° in the PBE0 scan, 45° in the converged PBE0 TAPB-PDA monolayer and 40–55° in crystals of N-benzylideneanilines. The COF parameter set `imine_pbe0`, applied by default, replaces both with terms fitted to PBE0 (§10.7); frameworks prepared before it, or with `--no-cof-parameters`, carry these errors. Monolayers optimized from a perfectly flat start can be PBE0 saddle points (TAPB-PDA is 0.92 eV per cell lower with twisted rings), so a flat DFT reference is not proof that the rings are coplanar.
 - **Long-wavelength ripple.** Relaxed sheets (ab-cof, CTF-2) bend at the longest wavelength the box allows (0.6–1.4 Å rms); in an AA stack all layers bend together. Whether this is physical or a GAFF2 artefact at the given cell is not established; a larger in-plane supercell, or a DFT relaxation, would tell.
 - **Seed dependence.** Where a torsion is soft, different seeds can relax to slightly different twisted minima (tzba: largest ring tilt 77° or 88°) with nearly the same charges; pass `--seed` for reproducible preparations.
 
@@ -1033,7 +1038,7 @@ Keep the agent repository and the Fortran repository under separate version cont
 - A successful launcher exit, numerical validation, screening pass and scientific production readiness are distinct milestones. A fixed-duration run is not necessarily equilibrated.
 - `relax-internal-T` applies to molecular-thermostat, fully flexible liquids; it resets internal velocities and does not modify coordinates, force field or thermostat. Its convergence rule uses tail means of 0.5 ps cycles.
 - Thermalization extends in fixed 10 ps segments; it does not change force-field parameters, thermostat, time step or budget autonomously, and the production check reports without acting.
-- Python regression tests (275) do not validate all combinations of external tools and engine branches.
+- Python regression tests (277) do not validate all combinations of external tools and engine branches.
 
 ## 15. Further documentation
 

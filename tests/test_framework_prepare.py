@@ -315,9 +315,13 @@ def test_leap_failure_on_missing_parameters_names_the_cause(tmp_path, monkeypatc
     assert exc.value.fix is None
 
 
-def test_imine_torsion_option_is_recorded(tmp_path, monkeypatch):
-    """No imines in the model chain: nothing is replaced, parmchk2's frcmod stays as it is, and the
-    record says the option was requested."""
-    m, out, _ = prepare(tmp_path, monkeypatch, recharge=0, imine_torsions=True)
-    assert m['imine_torsions'] == dict(requested=True, replaced=[])
+def test_cof_parameters_are_on_by_default_and_recorded(tmp_path, monkeypatch):
+    """No imines in the model chain: the sets are read, nothing matches, parmchk2's frcmod stays as
+    it is; --no-cof-parameters is recorded as off."""
+    (tmp_path / 'on').mkdir()
+    (tmp_path / 'off').mkdir()
+    m, out, _ = prepare(tmp_path / 'on', monkeypatch, recharge=0)
+    assert m['cof_parameters'] == dict(applied=True, sets=['imine_pbe0'], replaced=[])
     assert not (out / 'amber' / 'fragment_parmchk2.frcmod').exists()
+    m, _, _ = prepare(tmp_path / 'off', monkeypatch, recharge=0, cof_parameters=False)
+    assert m['cof_parameters'] == dict(applied=False, sets=[], replaced=[])

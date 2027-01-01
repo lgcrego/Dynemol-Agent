@@ -764,9 +764,9 @@ def main():
     f.add_argument('--cutoff', type=float,
                    help='A (default: largest the box allows, at most 12; replicate below 10)')
     f.add_argument('--damping-wolf', type=float, help='1/A (default: 3 / cutoff)')
-    f.add_argument('--imine-torsions', action='store_true',
-                   help='imine C=N and N-aryl torsions fitted to PBE0 scans of N-benzylideneaniline instead of '
-                        'parmchk2\'s single-bond and zero terms (under test)')
+    f.add_argument('--no-cof-parameters', dest='cof_parameters', action='store_false',
+                   help='do not apply the COF parameter sets (dynemol_agent/data/cof: torsions fitted to '
+                        'reference data, e.g. imine C=N and N-aryl); use GAFF2/parmchk2 terms only')
     p = subs.add_parser('prepare')
     p.add_argument('--smiles', help='Mode 1: SMILES of one neutral molecule (RDKit -> GAFF2 via AmberTools)')
     p.add_argument('--output', required=True, type=Path)
@@ -911,7 +911,7 @@ def _dispatch(parser, a):
         prepare_framework(a.structure, a.output, supercell=a.supercell, seed=a.seed,
                           residue=a.residue, temperature=a.temperature, cutoff=a.cutoff,
                           damping=a.damping_wolf, recharge=a.recharge, launcher=a.launcher,
-                          imine_torsions=a.imine_torsions)
+                          cof_parameters=a.cof_parameters)
         return
     if a.phase == 'check-env':
         from .check_env import check_environment

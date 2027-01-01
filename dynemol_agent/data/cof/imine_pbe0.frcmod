@@ -1,0 +1,9 @@
+Imine C=N and N-aryl torsions fitted to PBE0-D3(BJ)/def2-TZVP relaxed scans of N-benzylideneaniline (Dynemol-Agent user guide, 10.7)
+DIHE
+X -cf-ne-X    2   17.000       180.000           2.000      C=N double bond; X -c2-n2-X form (GAFF2 8.3); rms 0.28 kcal/mol over 180-135 deg
+X -ce-nf-X    2   17.000       180.000           2.000      C=N double bond; X -c2-n2-X form (GAFF2 8.3); rms 0.28 kcal/mol over 180-135 deg
+X -ca-ne-cf   1    0.800       180.000          -2.000      aryl-N of an imine; rms 0.04 kcal/mol over 0-90 deg, minimum 42 deg (PBE0 41.6)
+X -ca-ne-cf   1    0.250         0.000           4.000      aryl-N of an imine, fourfold part
+X -ca-nf-ce   1    0.800       180.000          -2.000      aryl-N of an imine; rms 0.04 kcal/mol over 0-90 deg, minimum 42 deg (PBE0 41.6)
+X -ca-nf-ce   1    0.250         0.000           4.000      aryl-N of an imine, fourfold part
+

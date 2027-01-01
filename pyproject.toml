@@ -32,3 +32,6 @@ dynemol-agent-plot = "dynemol_agent.visualization:main"
 
 [tool.setuptools]
 packages = ["dynemol_agent"]
+
+[tool.setuptools.package-data]
+dynemol_agent = ["data/cof/*.frcmod"]
