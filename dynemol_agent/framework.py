@@ -884,6 +884,50 @@ def heavy_bond_change(a, b, nb):
     return dict(rms_A=float(np.sqrt(np.mean(d**2))), max_A=float(np.abs(d).max()))
 
 
+LAYER_WAVE_NOTE_A = 0.5      # amplitude of the single best wave above which a NOTE is written
+
+
+def layer_wave(cell, periodic, kmax=3):
+    """Out-of-plane wave of a layer (exactly two periodic axes; the third is the height): the
+    heights of the heavy atoms from their mean, and the single plane wave with an integer wave
+    vector in the box (up to kmax per axis) that explains most of them. Ring twists scatter the
+    heights but fit no single wave; a bent sheet does. None unless the cell is a layer."""
+    if sum(bool(p) for p in periodic) != 2:
+        return None
+    h = next(k for k in range(3) if not periodic[k])
+    a, b = (k for k in range(3) if periodic[k])
+    heavy = np.array([e != 'H' for e in cell.el])
+    X = cell.xyz[heavy]
+    z = X[:, h] - X[:, h].mean()
+    L = np.diag(cell.M)
+    ss = float(z @ z)
+    best = (0.0, None, 0.0, None)              # share, wave vector, amplitude, wavelength
+    if ss > 1e-12:
+        for ka in range(kmax + 1):
+            for kb in range(-kmax, kmax + 1):
+                if (ka, kb) <= (0, 0):         # one of each pair k, -k
+                    continue
+                ph = 2 * np.pi * (ka * X[:, a] / L[a] + kb * X[:, b] / L[b])
+                A = np.c_[np.cos(ph), np.sin(ph)]
+                c, *_ = np.linalg.lstsq(A, z, rcond=None)
+                share = 1 - float(np.sum((z - A @ c) ** 2)) / ss
+                if share > best[0]:
+                    best = (share, [ka, kb], float(np.hypot(*c)), float(1 / np.hypot(ka / L[a], kb / L[b])))
+    share, k, amp, lam = best
+    return dict(height_rms_A=float(np.sqrt(np.mean(z * z))), height_range_A=float(np.ptp(z)),
+                amplitude_A=amp, wavelength_A=lam, share=share, wave_vector=k,
+                axes=''.join('xyz'[i] for i in (a, b)), note_above_A=LAYER_WAVE_NOTE_A)
+
+
+def expand_cell(cell, percent):
+    """The cell with its a and b vectors, and the atoms with them (same fractional coordinates),
+    scaled by 1 + percent/100; c unchanged. For checking whether a layer wave comes from a cell
+    slightly smaller than the force field's lattice."""
+    M = cell.M.copy()
+    M[:2] *= 1 + percent / 100
+    return Cell(cell.el, cell.frac() @ M, M)
+
+
 def small_rings(cell, nb, sizes=(5, 6)):
     """Rings of heavy atoms with the given sizes, each as [(atom, image), ...]
     with images relative to its first atom; one entry per ring."""

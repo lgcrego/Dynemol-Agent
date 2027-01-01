@@ -903,3 +903,32 @@ def test_replace_torsions_rewrites_a_parmchk2_frcmod():
     bare = 'remark\nMASS\n\nBOND\n\nANGLE\n\nIMPROPER\n\nNONBON\n'
     added = F.replace_torsions(bare, {('ca', 'cf', 'ne', 'ca'): terms[('ca', 'cf', 'ne', 'ca')]})
     assert 'DIHE\nca-cf-ne-ca   2   17.000' in added and added.index('DIHE') < added.index('IMPROPER')
+
+
+def test_layer_wave_finds_the_wave_of_a_bent_sheet():
+    """A sheet of heavy atoms bent by one cosine along y: the wave is found with its amplitude,
+    wavelength and phase-free share; random ring-like scatter fits no single wave; hydrogens are
+    left out; only layers (two periodic axes) are measured."""
+    rng = np.random.default_rng(3)
+    L = np.array([24., 42., 30.])
+    g = np.array([(x, y) for x in np.arange(0, L[0], 1.2) for y in np.arange(0, L[1], 1.4)])
+    z = 1.5 * np.cos(2 * np.pi * g[:, 1] / L[1] + 0.7)
+    el = ['C'] * len(g) + ['H'] * 20
+    xyz = np.c_[np.r_[g[:, 0], rng.uniform(0, 24, 20)], np.r_[g[:, 1], rng.uniform(0, 42, 20)],
+                np.r_[z, rng.uniform(-9, 9, 20)]]
+    w = F.layer_wave(F.Cell(el, xyz, np.diag(L)), (1, 1, 0))
+    assert w['wave_vector'] == [0, 1] and w['axes'] == 'xy'
+    assert abs(w['amplitude_A'] - 1.5) < 0.01 and abs(w['wavelength_A'] - 42) < 1e-9 and w['share'] > 0.99
+    noisy = F.Cell(['C'] * len(g), np.c_[g, rng.normal(0, 0.4, len(g))], np.diag(L))
+    w = F.layer_wave(noisy, (1, 1, 0))
+    assert w['amplitude_A'] < F.LAYER_WAVE_NOTE_A / 2 and w['share'] < 0.1
+    assert F.layer_wave(noisy, (1, 1, 1)) is None and F.layer_wave(noisy, (1, 0, 0)) is None
+
+
+def test_expand_cell_scales_a_and_b_with_the_atoms():
+    """Hexagonal cell: a and b 1% longer, c unchanged, fractional coordinates kept."""
+    M = np.array([[20., 0, 0], [-10., 10 * np.sqrt(3), 0], [0, 0, 30.]])
+    c = F.Cell(['C', 'N'], np.array([[1., 2., 3.], [-4., 8., -2.]]), M)
+    e = F.expand_cell(c, 1)
+    assert np.allclose(e.M[:2], 1.01 * M[:2]) and np.allclose(e.M[2], M[2])
+    assert np.allclose(e.frac(), c.frac()) and np.allclose(e.xyz[:, 2], c.xyz[:, 2])

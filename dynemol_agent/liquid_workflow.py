@@ -764,6 +764,9 @@ def main():
     f.add_argument('--cutoff', type=float,
                    help='A (default: largest the box allows, at most 12; replicate below 10)')
     f.add_argument('--damping-wolf', type=float, help='1/A (default: 3 / cutoff)')
+    f.add_argument('--expand-cell', type=float, metavar='PERCENT',
+                   help='scale the a and b cell vectors, with the atoms, by PERCENT (e.g. 1): a check whether a '
+                        'layer wave comes from a cell slightly smaller than the GAFF2 lattice')
     f.add_argument('--no-cof-parameters', dest='cof_parameters', action='store_false',
                    help='do not apply the COF parameter sets (dynemol_agent/data/cof: torsions fitted to '
                         'reference data, e.g. imine C=N and N-aryl); use GAFF2/parmchk2 terms only')
@@ -911,7 +914,7 @@ def _dispatch(parser, a):
         prepare_framework(a.structure, a.output, supercell=a.supercell, seed=a.seed,
                           residue=a.residue, temperature=a.temperature, cutoff=a.cutoff,
                           damping=a.damping_wolf, recharge=a.recharge, launcher=a.launcher,
-                          cof_parameters=a.cof_parameters)
+                          cof_parameters=a.cof_parameters, expand_cell=a.expand_cell)
         return
     if a.phase == 'check-env':
         from .check_env import check_environment

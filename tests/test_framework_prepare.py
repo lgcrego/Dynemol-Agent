@@ -325,3 +325,18 @@ def test_cof_parameters_are_on_by_default_and_recorded(tmp_path, monkeypatch):
     assert not (out / 'amber' / 'fragment_parmchk2.frcmod').exists()
     m, _, _ = prepare(tmp_path / 'off', monkeypatch, recharge=0, cof_parameters=False)
     assert m['cof_parameters'] == dict(applied=False, sets=[], replaced=[])
+
+
+def test_expand_cell_is_applied_recorded_and_checked(tmp_path, monkeypatch):
+    """--expand-cell scales the box and is recorded; the chain is not a layer, so no layer wave;
+    a zero or large percent stops before any work."""
+    (tmp_path / 'a').mkdir()
+    m0, _, _ = prepare(tmp_path / 'a', monkeypatch, recharge=0)
+    (tmp_path / 'b').mkdir()
+    m, _, _ = prepare(tmp_path / 'b', monkeypatch, recharge=0, expand_cell=1.)
+    assert m['cell_expansion_percent'] == 1. and m0['cell_expansion_percent'] == 0.
+    assert abs(m['box_A'][0] / m0['box_A'][0] - 1.01) < 1e-9 and m['conversion'][0].startswith('a and b expanded')
+    assert m['layer_wave'] is None and m['source_cell'] == m0['source_cell']
+    for bad in (0., 6.):
+        with pytest.raises(AgentError, match='--expand-cell'):
+            fp.prepare_framework(chain_xyz(tmp_path), tmp_path / f'bad{bad}', expand_cell=bad)

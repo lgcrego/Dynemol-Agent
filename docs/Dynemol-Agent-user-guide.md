@@ -122,7 +122,7 @@ dynemol-agent run-all --help
 dynemol-agent prepare-framework --help
 ```
 
-The suite has 277 tests and runs with pytest (installed by `requirements.txt`, or `pip install -e '.[test]'`). Do not use `python3 -m unittest discover`: it finds only the 159 tests written as `unittest` classes and silently skips the others, all the framework tests among them. Tests that need RDKit or ParmEd are skipped where these are missing. With the full environment none is skipped. This checks the Python layer, not the external programs or the physics.
+The suite has 280 tests and runs with pytest (installed by `requirements.txt`, or `pip install -e '.[test]'`). Do not use `python3 -m unittest discover`: it finds only the 159 tests written as `unittest` classes and silently skips the others, all the framework tests among them. Tests that need RDKit or ParmEd are skipped where these are missing. With the full environment none is skipped. This checks the Python layer, not the external programs or the physics.
 
 ## 3. Repository organization
 
@@ -584,6 +584,7 @@ dynemol-agent run-all --output RUN --launcher run-dynemol.sh   # NVT route (§10
 | `--cutoff` | Å; default: the longest the box allows, at most 12 Å; the cell is replicated below 10 Å |
 | `--damping-wolf` | Wolf damping α in 1/Å; default 3/cutoff (α·R_c = 3) |
 | `--no-cof-parameters` | Do not apply the COF parameter sets (§10.7); use GAFF2/parmchk2 terms only. By default every set in `dynemol_agent/data/cof` is applied to the torsions it matches |
+| `--expand-cell PERCENT` | Scale the a and b cell vectors, with the atoms, by PERCENT (between −5 and 5) before anything else. A check for layer waves (§10.14), not a way to change the reference cell; recorded as `cell_expansion_percent` |
 | `--temperature` | K; 300 (card target and Maxwell–Boltzmann velocities) |
 | `--seed` | Seed of the velocities and of the annealing displacement; printed and recorded |
 | `--residue` | Residue name of the framework; `COF` |
@@ -706,7 +707,7 @@ It stops after at least two chunks, as soon as either the potential energy chang
 
 **Recharge.** The chosen fragment is cut again from the relaxed framework (same atoms, caps placed again) and charged by one AM1-BCC single point, transferred at the same shell. GAFF2 types must not change (otherwise preparation stops); a residual above 0.001 e/atom is reported. The final inputs use the relaxed geometry, the new charges and the same bonded parameters. With N > 1 the pass repeats (relax with the new charges, recharge) until no charge changes by 0.001 e.
 
-**Reports.** Per pass, `preparation.json` (`recharge`) records the residual, the largest and rms charge change, and the largest change from the input of a heavy-atom torsion (dihedrals through a nearly linear group such as a nitrile are skipped, being undefined) and of a ring plane. The ring tilt is the clearer sign of a conformational change: in COF-CN one cyano-phenyl ring in three turned by 78° about its N–aryl bond. Two notes follow the passes:
+**Reports.** Per pass, `preparation.json` (`recharge`) records the residual, the largest and rms charge change, and the largest change from the input of a heavy-atom torsion (dihedrals through a nearly linear group such as a nitrile are skipped, being undefined) and of a ring plane. The ring tilt is the clearer sign of a conformational change: in tb-dd-h (COF-CN), before the COF parameters, one cyano-phenyl ring in three turned by 78° about its N–aryl bond. Two notes follow the passes:
 
 - **Input geometry.** The heavy-atom bond lengths are compared with the input (`geometry_change`, printed as `input geometry: ...`). A DFT-relaxed input changes by about 0.01–0.02 Å rms; above 0.03 Å a NOTE says the input may not be relaxed (tzba, from a CIF, changed by 0.08 Å, its aryl–C(imine) bonds from 1.36 to 1.48 Å).
 - **Another pass.** If the last pass changed a charge by more than 0.02 e, a NOTE suggests one more `--recharge` pass, since the last annealing ran with the earlier charges. For tzba the second pass changed no charge by more than 0.001 e.
@@ -739,6 +740,7 @@ box              36.720 x 31.800 x 30.000 A, supercell 2x1x1, 240 atoms,
                  PBC [1, 1, 0]
 bond types       every cell bond type pair occurs in the fragment interior
 bond lengths     GAFF2 r0 vs relaxed: largest |r0 - r| 0.020 A (0 above 0.03 A)
+layer wave       amplitude 0.79 A, wavelength 24.0 A (77% of the heights; heights rms 0.64 A)
 estimated terms  3 parmchk2 term(s) with penalty > 100 (worst first) ...
 COF parameters   3 torsion type(s) from imine_pbe0 (dynemol_agent/data/cof)
 ```
@@ -754,6 +756,7 @@ What to look at, in order:
 | `recharge`, torsion / ring tilt | a few degrees to ~20° | tens of degrees: a ring rotated or flipped; compare with DFT (§10.14) |
 | `input geometry` | 0.01–0.02 Å rms | above 0.03 Å: an unrelaxed input |
 | `bond lengths` | no line above 0.03 Å | a warning: a wrong bond type (~0.1 Å) or a strained cell |
+| `layer wave` (layers only) | amplitude below 0.5 Å | above 0.5 Å (NOTE): the layer buckles; check with `--expand-cell 1` (§10.14) |
 | `estimated terms` | listed for review | ring–ring torsions with high penalties |
 | `COF parameters` | the expected linkages replaced (TAPB-PDA: 3 torsion types, 2 C=N and 1 N-aryl) | `no set (none matches)` for a framework whose linkage a set covers: check its GAFF2 types |
 
@@ -795,7 +798,7 @@ RUN/
   card.inpt             NVT card (§10.9)
   velocity_MM.inpt      Maxwell-Boltzmann velocities
   preparation.json      the record: conversion, fragment, charge_convergence,
-                        annealing, recharge, geometry_change, checks, cof_parameters, file hashes
+                        annealing, recharge, geometry_change, layer_wave, checks, cof_parameters, file hashes
   forcefield/           input.prm, COF.psf
   framework_cell.pdb    only after a failure: the converted cell
   amber/
@@ -819,10 +822,9 @@ The final force field comes from the last `recharge_NN` (or from `amber/` with `
 | Framework | Linkage / feature | Cell | Notes |
 |---|---|---|---|
 | n3-cof | azine, triazine node | PBE0 monolayer | reproduces antechamber's `-c bcc` exactly |
-| tb-dd-h | imine | PBE0 monolayer | used for the cutoff and replication rules |
 | CTF-1, CTF-2 | triazine, biphenyl / naphthalene (fused rings) | PBE0 monolayer; CIF monolayer and AA stack | CTF-2 monolayer and stack agree within 0.001 e |
 | ab-cof | azine | PBE0 monolayer | long-wavelength ripple, 1.4 Å rms |
-| COF-CN | imine, nitrile pendant | monolayer | one ring in three rotates 78° |
+| tb-dd-h (COF-CN) | imine, nitrile pendant | PBE0 monolayer | used for the cutoff and replication rules; N-aryl twists 38–57° with COF parameters, around a 1.2 Å layer wave |
 | 4pe-1p | imine, tetraphenylethylene | PBE0 monolayer | needed the connectivity bond types and per-atom paired types |
 | tapb, tti, t-cof, tzba | imine | PBE0 and CIF monolayers; t-cof 2×1 supercell | N-aryl twists 45–90° without COF parameters (TAPB-PDA 43.5° with them, PBE0 44.7°); tzba from an idealized CIF (input-geometry NOTE) |
 | ATFG-COF | β-ketoenamine (Tp + hydrazine), N–H added | CIF AA stack, 1008 atoms | cut at C–N; slow charge convergence; strained N–N |
@@ -837,7 +839,7 @@ The final force field comes from the last `recharge_NN` (or from `amber/` with `
 - **Missing hydrogens are not detected** when the structure without them is still valence-complete (§10.3).
 - **Charges** come from a capped gas-phase fragment of one layer: interlayer polarization in stacks is not included.
 - **Imine torsions.** With GAFF2 as parmchk2 completes it, the C=N double bond of an imine (`ce=nf`, `cf=ne`) takes a single-bond term (`ca-cf-ne-ca` / `ca-ce-nf-ca`, penalties 312–492) and is about ten times softer than in a PBE0 scan of PhCH=NPh, and the aryl–N bond has no torsion at all (zero wildcard `X -ca-ne-X`), so its ring turns perpendicular: 45–90° in every imine framework tested, against 42° in the PBE0 scan, 45° in the converged PBE0 TAPB-PDA monolayer and 40–55° in crystals of N-benzylideneanilines. The COF parameter set `imine_pbe0`, applied by default, replaces both with terms fitted to PBE0 (§10.7); frameworks prepared before it, or with `--no-cof-parameters`, carry these errors. Monolayers optimized from a perfectly flat start can be PBE0 saddle points (TAPB-PDA is 0.92 eV per cell lower with twisted rings), so a flat DFT reference is not proof that the rings are coplanar.
-- **Long-wavelength ripple.** Relaxed sheets (ab-cof, CTF-2) bend at the longest wavelength the box allows (0.6–1.4 Å rms); in an AA stack all layers bend together. Whether this is physical or a GAFF2 artefact at the given cell is not established; a larger in-plane supercell, or a DFT relaxation, would tell.
+- **Layer waves.** A free-standing layer relaxed at the reference cell can bend at the longest wavelength the box allows. GAFF2 bonds are about 0.5% longer than PBE0 bonds, so the layer is compressed at the PBE0 cell and buckles: N3-COF bends with a 2.4 Å amplitude at the PBE0 cell, 1.9 Å with a and b 0.5% longer, and is flat at 1% longer. In PBE0 itself the flat N3-COF layer is a minimum and the GAFF2 wave relaxes away. The wave is measured after the last annealing (`layer_wave`: the single plane wave that fits the heavy-atom heights best); above 0.5 Å a NOTE suggests preparing again with `--expand-cell 1`. If the wave goes, it comes from the cell. Measured with COF parameters (amplitude): TAPB-PDA 0.20 Å, 4pe-1p 0.13 Å; tti 0.88, t-cof 1.12, tb-dd-h 1.21, CTF-2 0.79, CTF-1 2.05, ab-cof 2.10 Å; tzba 3.35 Å (idealized CIF). Twists vary more in a rippled layer, because each ring sits on a differently bent part of it. In an AA stack all layers bend together. Which cell to simulate (the DFT one, or one expanded to the GAFF2 lattice) is the user's choice; the agent reports the wave and does not change the cell by itself.
 - **Seed dependence.** Where a torsion is soft, different seeds can relax to slightly different twisted minima (tzba: largest ring tilt 77° or 88°) with nearly the same charges; pass `--seed` for reproducible preparations.
 
 ## 11. Inputs, outputs and restart semantics
@@ -1038,7 +1040,7 @@ Keep the agent repository and the Fortran repository under separate version cont
 - A successful launcher exit, numerical validation, screening pass and scientific production readiness are distinct milestones. A fixed-duration run is not necessarily equilibrated.
 - `relax-internal-T` applies to molecular-thermostat, fully flexible liquids; it resets internal velocities and does not modify coordinates, force field or thermostat. Its convergence rule uses tail means of 0.5 ps cycles.
 - Thermalization extends in fixed 10 ps segments; it does not change force-field parameters, thermostat, time step or budget autonomously, and the production check reports without acting.
-- Python regression tests (277) do not validate all combinations of external tools and engine branches.
+- Python regression tests (280) do not validate all combinations of external tools and engine branches.
 
 ## 15. Further documentation
 

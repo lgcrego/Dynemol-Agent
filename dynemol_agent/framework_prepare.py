@@ -247,8 +247,10 @@ def check_elements(el):
 
 def prepare_framework(structure, output, *, supercell=None, residue='COF', temperature=300.,
                       cutoff=None, damping=None, seed=None, recharge=1, launcher=None,
-                      anneal_settings=None, cof_parameters=True):
+                      anneal_settings=None, cof_parameters=True, expand_cell=None):
     """recharge: relax-and-recharge passes (0: charges at the input geometry, no Dynemol run).
+    expand_cell: percent by which the a and b cell vectors are scaled, with the atoms (a check for
+    layer waves; F.expand_cell).
     cof_parameters: apply the COF parameter sets (dynemol_agent/data/cof) to matching torsions
     (parameterize)."""
     root = Path(output).resolve()
@@ -263,6 +265,9 @@ def prepare_framework(structure, output, *, supercell=None, residue='COF', tempe
         raise AgentError(f'--temperature must be positive (got {temperature}).', stage='input')
     if not isinstance(recharge, int) or isinstance(recharge, bool) or recharge < 0:
         raise AgentError(f'--recharge must be a nonnegative integer (got {recharge}).', stage='input')
+    if expand_cell is not None and not (math.isfinite(expand_cell) and 0 < abs(expand_cell) <= 5):
+        raise AgentError(f'--expand-cell takes a percent between -5 and 5, not 0 (got {expand_cell}).',
+                         stage='input')
     source = F.read_cell(structure)
     check_elements(source.el)                         # unsupported elements stop before anything else
     if recharge:
@@ -274,7 +279,10 @@ def prepare_framework(structure, output, *, supercell=None, residue='COF', tempe
                              fix='activate the AmberTools environment; see dynemol-agent check-env.')
 
     # ---- cell
-    ortho, notes = F.to_orthorhombic(source)
+    ortho, notes = F.to_orthorhombic(F.expand_cell(source, expand_cell) if expand_cell else source)
+    if expand_cell:
+        notes.insert(0, f'a and b expanded by {expand_cell:g}% with the atoms (--expand-cell): a check for '
+                        'layer waves, not the reference cell')
     periodic, notes_p = F.periodicity(ortho, cutoff)
     if supercell and len(supercell) != sum(periodic):
         raise AgentError(f'--supercell takes one number per periodic axis ({sum(periodic)} here: '
@@ -298,7 +306,8 @@ def prepare_framework(structure, output, *, supercell=None, residue='COF', tempe
     try:
         return _prepare(root, source, big, notes + notes_p, reps, cutoff, damping, notes_e,
                         structure, residue, temperature, periodic, seed, recharge, launcher,
-                        anneal_settings or AnnealSettings(), cof_parameters)
+                        anneal_settings or AnnealSettings(), cof_parameters,
+                        expand_cell or 0.)
     except AgentError as exc:
         # keep the converted cell for inspection when preparation fails
         root.mkdir(parents=True, exist_ok=True)
@@ -593,7 +602,7 @@ def write_inputs(work, cell, types, residue, prmtop, inpcrd, temperature, cutoff
 
 def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure, residue,
              temperature, periodic, seed, recharge=0, launcher=None, anneal_settings=None,
-             cof_parameters=True):
+             cof_parameters=True, expand_cell=0.):
     side = np.diag(big.M)
     nb = F.bond_graph(big)
     F.check_valence(big, nb)
@@ -678,6 +687,13 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
             notes_a.append(f'NOTE: the last recharge changed a charge by {last_dq:.3f} e; the last annealing ran '
                            f'with the earlier charges, so consider --recharge {len(recharges) + 1} to check that '
                            f'geometry and charges are consistent')
+    wave = F.layer_wave(cell, periodic)
+    if wave and wave['amplitude_A'] > F.LAYER_WAVE_NOTE_A:
+        notes_a.append(f'NOTE: the layer bends in a wave of amplitude {wave["amplitude_A"]:.2f} A and wavelength '
+                       f'{wave["wavelength_A"]:.0f} A. A free-standing layer held at a cell slightly smaller than its '
+                       'GAFF2 lattice buckles this way (N3-COF: 2.4 A at the PBE0 cell, flat with a and b 1% longer)'
+                       + (f'; this run is already expanded by {expand_cell:g}%' if expand_cell else
+                          '; to check, prepare it again with --expand-cell 1: if the wave goes, it comes from the cell'))
     notes_q = notes_q + notes_a
     inputs = write_inputs(root, F.fold(cell, periodic), types, residue, prmtop, inpcrd, temperature, cutoff,
                           damping, periodic, velocities=F.maxwell_boltzmann(big.el, temperature, seed))
@@ -697,7 +713,7 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
     manifest = dict(
         kind='framework', residue=residue, structure_source=str(Path(structure).resolve()),
         source_cell=dict(lengths_A=L0, angles_deg=ang0, atoms=source.n),
-        conversion=notes, supercell=list(reps), atoms=big.n,
+        conversion=notes, cell_expansion_percent=expand_cell, supercell=list(reps), atoms=big.n,
         elements=dict(Counter(big.el)), box_A=side.tolist(), periodic=list(periodic),
         **density, mass_g_mol=mass, velocities=dict(file='velocity_MM.inpt', distribution='Maxwell-Boltzmann',
                                                      temperature_K=temperature, seed=seed),
@@ -706,7 +722,7 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
                       elements=dict(fc), directory=chosen['work'].name),
         charge_convergence=dict(limit_e_per_atom=chosen['limit'], levels=chosen['levels']),
         geometry='relaxed in Dynemol at the fixed cell (anneal)' if recharges else 'input',
-        geometry_change=geometry_change,
+        geometry_change=geometry_change, layer_wave=wave,
         annealing=annealing, recharge=dict(passes_requested=recharge, limit_e=RECHARGE_LIMIT_E,
                                                   suggest_another_above_e=RECHARGE_SUGGEST_E, passes=recharges),
         charge_transfer=notes_q, net_charge=float(np.sum(charges)),
@@ -736,6 +752,9 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
                              f'{max(abs(r["r0_minus_reference_A"]) for r in bond_rows):.3f} A '
                              f'({len(bond_warnings)} above {F.BOND_LENGTH_WARNING_A:g} A)'),
             *[('', 'WARNING: ' + w) for w in bond_warnings],
+            *([('layer wave', f'amplitude {wave["amplitude_A"]:.2f} A, wavelength {wave["wavelength_A"]:.1f} A '
+                              f'({100 * wave["share"]:.0f}% of the heights; heights rms {wave["height_rms_A"]:.2f} A)'
+                              if wave['wave_vector'] else 'flat')] if wave else []),
             ('estimated terms', f'{len(penalties)} parmchk2 term(s) with penalty > {F.PENALTY_REPORT:g}'
                                 + (' (worst first; all in the record):' if penalties else '')),
             *[('', f'{p["section"].lower():<9}{p["term"]:<16}penalty {p["penalty"]:>6.1f}, from {p["source"]}')
