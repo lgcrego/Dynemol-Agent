@@ -765,8 +765,8 @@ def main():
                    help='A (default: largest the box allows, at most 12; replicate below 10)')
     f.add_argument('--damping-wolf', type=float, help='1/A (default: 3 / cutoff)')
     f.add_argument('--imine-torsions', action='store_true',
-                   help='imine C=N and N-aryl torsions from GAFF2 terms of the right bond order (X -c2-n2-X, '
-                        'ca-ca-ne-c2) instead of parmchk2\'s single-bond and zero terms (under test)')
+                   help='imine C=N and N-aryl torsions fitted to PBE0 scans of N-benzylideneaniline instead of '
+                        'parmchk2\'s single-bond and zero terms (under test)')
     p = subs.add_parser('prepare')
     p.add_argument('--smiles', help='Mode 1: SMILES of one neutral molecule (RDKit -> GAFF2 via AmberTools)')
     p.add_argument('--output', required=True, type=Path)

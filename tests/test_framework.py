@@ -816,19 +816,18 @@ def test_term_coverage_names_what_the_fragment_lacks():
 
 
 def test_imine_torsions_select_the_cn_double_bond_and_the_n_aryl_bond():
-    """C=N of a conjugated chain (ce=nf, cf=ne) -> X -c2-n2-X; aryl C bonded to the imine N, with the
-    imine carbon outside -> ca-ca-ne-c2. The C-aryl side (ca-cf), single bonds (ce-ne, N-N, a C-N
+    """C=N of a conjugated chain (ce=nf, cf=ne) -> the C=N fit; aryl C bonded to the imine N, with the
+    imine carbon outside -> the N-aryl fit. The C-aryl side (ca-cf), single bonds (ce-ne, N-N, a C-N
     bond whose N is not doubly bonded) and aromatic rings keep parmchk2/GAFF2's terms."""
     torsions = {('ca', 'cf', 'ne', 'ca'), ('ca', 'ne', 'cf', 'h4'), ('ca', 'ca', 'ne', 'cf'),
                 ('ca', 'ca', 'nf', 'ce'), ('ca', 'ca', 'cf', 'ne'), ('cf', 'ne', 'ne', 'cf'),
                 ('ca', 'ca', 'ne', 'ce'), ('ca', 'ce', 'ne', 'ca'), ('ca', 'ca', 'ca', 'ca'), ('h4', 'ce', 'nf', 'nf')}
     got = F.imine_torsions(torsions)
-    assert {t: src for t, (_, src) in got.items()} == {
-        ('ca', 'cf', 'ne', 'ca'): 'X -c2-n2-X', ('ca', 'ne', 'cf', 'h4'): 'X -c2-n2-X',
-        ('h4', 'ce', 'nf', 'nf'): 'X -c2-n2-X',
-        ('ca', 'ca', 'ne', 'cf'): 'ca-ca-ne-c2', ('ca', 'ca', 'nf', 'ce'): 'ca-ca-ne-c2'}
-    assert got[('ca', 'cf', 'ne', 'ca')][0] == ((2, 8.3, 180.0, 2.0),)
-    assert got[('ca', 'ca', 'ne', 'cf')][0] == ((1, 0.87, 180.0, 2.0),)
+    cn, na = F.IMINE_CN, F.IMINE_N_ARYL
+    assert got == {('ca', 'cf', 'ne', 'ca'): cn, ('ca', 'ne', 'cf', 'h4'): cn, ('h4', 'ce', 'nf', 'nf'): cn,
+                   ('ca', 'ca', 'ne', 'cf'): na, ('ca', 'ca', 'nf', 'ce'): na}
+    assert cn[0] == ((2, 17.0, 180.0, 2.0),)                                  # PBE0 fit
+    assert na[0] == ((1, 0.80, 180.0, 2.0), (1, 0.25, 0.0, 4.0))
 
 
 PARMCHK2_TAPB = """Remark line goes here
@@ -862,12 +861,13 @@ def test_replace_torsions_rewrites_a_parmchk2_frcmod():
     assert dihe == [
         'ca-ca-cf-ne   4    4.000       180.000          -2.000      same as ca-ce-ce-n2',
         'ca-ca-cf-ne   1    0.820       180.000           1.000      same as ca-ce-ce-n2, penalty score=936.0',
-        'ca-ca-ne-cf   1    0.870       180.000           2.000      same as ca-ca-ne-c2 (GAFF2; dynemol-agent imine torsion)',
-        'ca-cf-ne-ca   2    8.300       180.000           2.000      same as X -c2-n2-X (GAFF2; dynemol-agent imine torsion)',
-        'ca-ne-cf-h4   2    8.300       180.000           2.000      same as X -c2-n2-X (GAFF2; dynemol-agent imine torsion)']
+        'ca-ca-ne-cf   1    0.800       180.000          -2.000      PBE0 fit, twofold + fourfold (dynemol-agent imine torsion)',
+        'ca-ca-ne-cf   1    0.250         0.000           4.000      PBE0 fit, twofold + fourfold (dynemol-agent imine torsion)',
+        'ca-cf-ne-ca   2   17.000       180.000           2.000      PBE0 fit, X -c2-n2-X form (dynemol-agent imine torsion)',
+        'ca-ne-cf-h4   2   17.000       180.000           2.000      PBE0 fit, X -c2-n2-X form (dynemol-agent imine torsion)']
     assert 'ca-h4-cf-ne         1.1' in new and new.endswith('NONBON\n\n')
     assert F.replace_torsions(new, terms) == new                           # idempotent
     assert [p['term'] for p in F.frcmod_penalties(new)] == ['ca-ca-cf-ne']  # replaced terms are not estimates
     bare = 'remark\nMASS\n\nBOND\n\nANGLE\n\nIMPROPER\n\nNONBON\n'
     added = F.replace_torsions(bare, {('ca', 'cf', 'ne', 'ca'): F.IMINE_CN})
-    assert 'DIHE\nca-cf-ne-ca   2    8.300' in added and added.index('DIHE') < added.index('IMPROPER')
+    assert 'DIHE\nca-cf-ne-ca   2   17.000' in added and added.index('DIHE') < added.index('IMPROPER')

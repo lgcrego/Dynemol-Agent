@@ -1683,20 +1683,26 @@ def bond_length_check(prmtop, cell, classes, limit=BOND_LENGTH_WARNING_A):
 #  - It has no torsion for the C=N double bond of a conjugated chain (ce=nf, cf=ne), so parmchk2
 #    copies X -ce-ne-X / X -cf-nf-X, which gaff2.dat marks 'single bond' (1.6 over 2 paths). Its
 #    own C=N double bond term is X -c2-n2-X (8.3 over 2 paths, from parm99); a conjugated C=C
-#    (X -ce-cf-X) gets the same term as an isolated one (X -c2-c2-X), so the isolated C=N term is
-#    used as it is.
+#    (X -ce-cf-X) gets the same term as an isolated one (X -c2-c2-X).
 #  - The bond from an aryl ring to the imine N falls to the zero wildcards X -ca-ne-X / X -ca-nf-X;
 #    gaff2.dat describes the same link with the imine carbon typed c2 as ca-ca-ne-c2 (0.87, twofold).
+# Both terms were refitted to relaxed PBE0-D3(BJ)/def2-TZVP scans of N-benzylideneaniline (PhCH=NPh,
+# typed ce=nf as in the COFs), by rescanning GAFF2 with the candidate terms:
+#  - C=N: the X -c2-n2-X form with 17 over 2 paths (GAFF2: 8.3); rms 0.28 kcal/mol over the twist
+#    180-135 deg (at 120 deg and beyond PBE0 inverts the nitrogen instead of twisting).
+#  - N-aryl: 0.80 twofold (phase 180) plus 0.25 fourfold (phase 0) per path; rms 0.04 kcal/mol over
+#    0-90 deg, minimum 42 deg (PBE0 41.6).
+# The azine C=N (ce=nf bonded to N) takes the imine value; it was not fitted separately.
 CN_DOUBLE = (frozenset(('ce', 'nf')), frozenset(('cf', 'ne')))
-IMINE_CN = (((2, 8.3, 180.0, 2.0),), 'X -c2-n2-X')
-IMINE_N_ARYL = (((1, 0.87, 180.0, 2.0),), 'ca-ca-ne-c2')
+IMINE_CN = (((2, 17.0, 180.0, 2.0),), 'PBE0 fit, X -c2-n2-X form')
+IMINE_N_ARYL = (((1, 0.80, 180.0, 2.0), (1, 0.25, 0.0, 4.0)), 'PBE0 fit, twofold + fourfold')
 
 
 def imine_torsions(torsions):
-    """GAFF2 terms of the right bond order for the imine torsions among `torsions` (type 4-tuples,
-    as bonded_terms gives them): {torsion: (Fourier terms (idivf, pk, phase, pn), gaff2 source)}.
-    C=N double bond (ce=nf, cf=ne) at the centre -> X -c2-n2-X; aryl carbon (ca) bonded to the
-    imine N, with the imine carbon as the outer atom -> ca-ca-ne-c2."""
+    """Terms fitted to PBE0 for the imine torsions among `torsions` (type 4-tuples, as
+    bonded_terms gives them): {torsion: (Fourier terms (idivf, pk, phase, pn), source)}.
+    C=N double bond (ce=nf, cf=ne) at the centre -> IMINE_CN; aryl carbon (ca) bonded to the
+    imine N, with the imine carbon as the outer atom -> IMINE_N_ARYL."""
     out = {}
     for t in torsions:
         if frozenset(t[1:3]) in CN_DOUBLE:
@@ -1725,7 +1731,7 @@ def replace_torsions(text, terms):
         for n, (idivf, pk, phase, pn) in enumerate(fourier):
             pn = -abs(pn) if n < len(fourier) - 1 else abs(pn)   # negative: more terms follow
             rows.append(f'{name}{idivf:4d}{pk:9.3f}{phase:14.3f}{pn:16.3f}      '    # parmchk2's layout
-                        f'same as {source} (GAFF2; dynemol-agent imine torsion)')
+                        f'{source} (dynemol-agent imine torsion)')
     out, section, done = [], None, False
     for line in text.splitlines():
         head = line.strip().upper()

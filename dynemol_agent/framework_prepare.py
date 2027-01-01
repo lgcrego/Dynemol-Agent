@@ -486,11 +486,11 @@ def parameterize(big, nb, classes, bonds, amber, imine_torsions=False):
             shutil.copy(amber / 'fragment.frcmod', amber / 'fragment_parmchk2.frcmod')
             frcmod = F.replace_torsions(frcmod, terms)
             (amber / 'fragment.frcmod').write_text(frcmod)
-            substituted = [dict(torsion='-'.join(t), gaff2_term=src, terms=[list(f) for f in fourier])
+            substituted = [dict(torsion='-'.join(t), source=src, terms=[list(f) for f in fourier])
                            for t, (fourier, src) in sorted(terms.items())]
             n_cn = sum(1 for _, src in terms.values() if src == F.IMINE_CN[1])
-            chosen['notes'].append(f'NOTE: imine torsions from GAFF2 terms of the right bond order: {n_cn} C=N '
-                                   f'({F.IMINE_CN[1]}), {len(terms) - n_cn} N-aryl ({F.IMINE_N_ARYL[1]}); '
+            chosen['notes'].append(f'NOTE: imine torsions fitted to PBE0 (N-benzylideneaniline): {n_cn} C=N, '
+                                   f'{len(terms) - n_cn} N-aryl; '
                                    'parmchk2\'s file kept as fragment_parmchk2.frcmod')
     mismatches = F.type_pair_check(classes, chosen['types'], bonds, chosen['frag'], amber / 'fragment_bcc.mol2',
                                    cap_shell=chosen['shell'])
@@ -734,8 +734,8 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
                                 + (' (worst first; all in the record):' if penalties else '')),
             *[('', f'{p["section"].lower():<9}{p["term"]:<16}penalty {p["penalty"]:>6.1f}, from {p["source"]}')
               for p in penalties[:6]],
-            *([('imine torsions', f'{len(par["imine_torsions"])} torsion type(s) from GAFF2 terms of the right '
-                                  f'bond order (C=N: {F.IMINE_CN[1]}; N-aryl: {F.IMINE_N_ARYL[1]})')]
+            *([('imine torsions', f'{len(par["imine_torsions"])} torsion type(s) fitted to PBE0 '
+                                  '(C=N and N-aryl of N-benzylideneaniline)')]
               if imine_torsions else []),
             ('electrostatics', notes_e[0]),
             *[('', n) for n in notes_e[1:]],
