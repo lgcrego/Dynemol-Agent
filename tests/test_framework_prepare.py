@@ -322,6 +322,7 @@ def test_cof_parameters_are_on_by_default_and_recorded(tmp_path, monkeypatch):
     (tmp_path / 'off').mkdir()
     m, out, _ = prepare(tmp_path / 'on', monkeypatch, recharge=0)
     assert m['cof_parameters'] == dict(applied=True, sets=['azine_pbe0', 'imine_pbe0', 'porphyrin_pbe0'], replaced=[])
+    assert m['checks']['paired_type_breaks'] == []
     assert not (out / 'amber' / 'fragment_parmchk2.frcmod').exists()
     m, _, _ = prepare(tmp_path / 'off', monkeypatch, recharge=0, cof_parameters=False)
     assert m['cof_parameters'] == dict(applied=False, sets=[], replaced=[])

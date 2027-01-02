@@ -1566,6 +1566,26 @@ def pair_types(el, nb, types):
                  f'{changed} atom(s) changed from their class type') if changed else ''
 
 
+def paired_type_breaks(types, bonds):
+    """Atoms whose GAFF2 paired types give them two double bonds: an f-like neighbour of an
+    e-like atom, or the reverse, marks a double bond, so two such neighbours mean the pattern
+    breaks there. Round a porphyrin ring it cannot alternate everywhere and antechamber breaks it
+    at one meso carbon; the torsions about the bonds there may then take terms of the wrong bond
+    order. Returns [(atom, type, [(neighbour, type), ...])], atoms 0-based."""
+    nb = defaultdict(set)
+    for i, j in bonds:
+        nb[i].add(j)
+        nb[j].add(i)
+    out = []
+    for i, t in enumerate(types):
+        if t not in PAIR_LETTER:
+            continue
+        dbl = sorted(k for k in nb[i] if types[k] in PAIR_LETTER and PAIR_LETTER[types[k]] != PAIR_LETTER[t])
+        if len(dbl) > 1:
+            out.append((i, t, [(k, types[k]) for k in dbl]))
+    return out
+
+
 def bonded_terms(n, bonds, types):
     """Type combinations of the bonds, angles, torsions and impropers of a molecule or
     cell, as {'bond': set, 'angle': set, 'torsion': set, 'improper': set}."""

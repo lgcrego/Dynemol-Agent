@@ -958,3 +958,18 @@ def test_expand_cell_scales_a_and_b_with_the_atoms():
     e = F.expand_cell(c, 1)
     assert np.allclose(e.M[:2], 1.01 * M[:2]) and np.allclose(e.M[2], M[2])
     assert np.allclose(e.frac(), c.frac()) and np.allclose(e.xyz[:, 2], c.xyz[:, 2])
+
+
+def test_paired_type_breaks():
+    """An atom whose paired types give it two double bonds is reported: a consistent chain
+    (ce=cf-cf=ce) has none; cd-cc-cd breaks at the cc. Round the porphyrin ring of the real DhaTph
+    fragment (AmberTools 24) antechamber breaks the pattern at one meso carbon and one alpha carbon."""
+    assert F.paired_type_breaks(['ce', 'cf', 'cf', 'ce'], [(0, 1), (1, 2), (2, 3)]) == []
+    assert F.paired_type_breaks(['cd', 'cc', 'cd', 'ca'], [(0, 1), (1, 2), (2, 3)]) == [(1, 'cc', [(0, 'cd'), (2, 'cd')])]
+    text = (Path(__file__).parent / 'fixtures' / 'frameworks' / 'dhatph_fragment_bcc.mol2').read_text()
+    atoms = text.split('@<TRIPOS>ATOM')[1].split('@<TRIPOS>BOND')[0].strip().splitlines()
+    bl = text.split('@<TRIPOS>BOND')[1].split('@<TRIPOS>')[0].strip().splitlines()
+    types = [a.split()[5] for a in atoms]
+    bonds = [(int(b.split()[1]) - 1, int(b.split()[2]) - 1) for b in bl]
+    got = F.paired_type_breaks(types, bonds)
+    assert [(i + 1, t) for i, t, _ in got] == [(46, 'cc'), (52, 'cf')]

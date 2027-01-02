@@ -515,6 +515,12 @@ def parameterize(big, nb, classes, bonds, amber, cof_parameters=True):
                          stage='parameterization', where=amber / 'fragment_bcc.mol2', details=mismatches[:5],
                          fix='check the bond types in fragment_bcc.mol2; a larger fragment (a bigger supercell '
                              'or cut shell) may show the missing pairs.')
+    breaks = F.paired_type_breaks(chosen['types'], bonds)
+    if breaks:
+        chosen['notes'].append(f'NOTE: GAFF2 paired types give {len(breaks)} atom(s) two double bonds (e.g. atom '
+                               f'{breaks[0][0] + 1} {breaks[0][1]}): the pattern cannot alternate there (as round a '
+                               'porphyrin ring), so torsions about those bonds may take terms of the wrong bond order '
+                               'unless a COF parameter set covers them')
     uncovered = F.term_coverage(bonds, chosen['types'], fragment_bonds, fragment_types)
     if uncovered:       # only when the types could not be copied per atom (transfer's fallback)
         chosen['notes'].append(f'NOTE: {len(uncovered)} bonded term(s) of the cell have type combinations '
@@ -522,6 +528,8 @@ def parameterize(big, nb, classes, bonds, amber, cof_parameters=True):
                                'their parameters come from GAFF2 alone')
     return dict(chosen=chosen, levels=levels, types=chosen['types'], charges=chosen['charges'],
                 notes=chosen['notes'], frcmod=frcmod, uncovered=uncovered, cof_sets=[s['name'] for s in sets],
+                paired_type_breaks=[dict(atom=i + 1, type=t, double_bonds_to=[f'{k + 1} {u}' for k, u in d])
+                                    for i, t, d in breaks],
                 cof_replaced=substituted)
 
 
@@ -726,7 +734,8 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
         annealing=annealing, recharge=dict(passes_requested=recharge, limit_e=RECHARGE_LIMIT_E,
                                                   suggest_another_above_e=RECHARGE_SUGGEST_E, passes=recharges),
         charge_transfer=notes_q, net_charge=float(np.sum(charges)),
-        checks=dict(type_pairs='pass', bond_lengths=bond_rows, bond_length_warnings=bond_warnings,
+        checks=dict(type_pairs='pass', paired_type_breaks=par['paired_type_breaks'],
+                    bond_lengths=bond_rows, bond_length_warnings=bond_warnings,
                     bond_length_limit_A=F.BOND_LENGTH_WARNING_A, parmchk2_penalties=penalties,
                     penalty_threshold=F.PENALTY_REPORT),
         cof_parameters=dict(applied=bool(cof_parameters), sets=par['cof_sets'], replaced=par['cof_replaced']),

@@ -122,7 +122,7 @@ dynemol-agent run-all --help
 dynemol-agent prepare-framework --help
 ```
 
-The suite has 281 tests and runs with pytest (installed by `requirements.txt`, or `pip install -e '.[test]'`). Do not use `python3 -m unittest discover`: it finds only the 159 tests written as `unittest` classes and silently skips the others, all the framework tests among them. Tests that need RDKit or ParmEd are skipped where these are missing. With the full environment none is skipped. This checks the Python layer, not the external programs or the physics.
+The suite has 282 tests and runs with pytest (installed by `requirements.txt`, or `pip install -e '.[test]'`). Do not use `python3 -m unittest discover`: it finds only the 159 tests written as `unittest` classes and silently skips the others, all the framework tests among them. Tests that need RDKit or ParmEd are skipped where these are missing. With the full environment none is skipped. This checks the Python layer, not the external programs or the physics.
 
 ## 3. Repository organization
 
@@ -686,6 +686,7 @@ The checks, all in `preparation.json` under `checks`, and the COF parameters (`c
 - **Parameters.** LEaP stops on any bond, angle or torsion without parameters; the console shows its reasons (`Could not find angle parameter for atom types: …`, `No torsion terms for atom types: …`). With per-atom types copied from the fragment this cannot happen; after the per-class fallback, the message also says how many bonded terms of the cell have type combinations the fragment does not contain.
 - **Bond lengths.** GAFF2 equilibrium lengths from the prmtop are compared with the relaxed geometry, per class pair; a difference above 0.03 Å is reported as a warning. A wrong bond-order type typically shows as about 0.1 Å. A smaller excess on many bonds of one kind can mean the cell holds them stretched (ATFG-COF's N–N, 0.035 Å, at the Materials Studio cell).
 - **Estimated terms.** Terms that parmchk2 estimated by analogy with a penalty score above 100 and that the cell actually uses are listed, worst first (the console shows six). They are not an error, but they mark the parameters that set ring rotations and are worth checking against DFT scans: terms replaced by a COF parameter set no longer appear here.
+- **Paired-type breaks.** GAFF2 marks double bonds in conjugated systems by paired types (an e-like and an f-like atom: ce=cf, cc=cd, ne=nf, nc=nd). Round a porphyrin ring the pattern cannot alternate everywhere, and antechamber breaks it at one meso carbon, which then appears to have two double bonds; torsions about the bonds there may take terms of the wrong bond order. The cell is checked for such atoms (`checks.paired_type_breaks`, with a NOTE); in DhaTph there is one per porphyrin. A single fitted term for every torsion about the meso–α bonds, which would make the break irrelevant for them, is being fitted for the porphyrin set.
 - **COF parameter sets.** Torsions that GAFF2/parmchk2 describe badly at framework linkages are replaced by terms fitted to reference data, kept in `dynemol_agent/data/cof`, one frcmod file per set with a `DIHE` section only; consecutive lines with the same pattern are the Fourier terms of one torsion. Only terms fitted against reference data and checked on a real framework belong there. Entries match by GAFF2 type patterns with `X` wildcards; GAFF2's paired types make them specific (`cf`/`ne`, `ce`/`nf`: a double bond). The matched terms are written into `amber/fragment.frcmod` for the framework's own torsion types; parmchk2's file is kept as `fragment_parmchk2.frcmod`, and `preparation.json` lists the sets read and every torsion replaced (`cof_parameters`). Two entries matching one torsion stop the preparation. The sets shipped now are fitted to PBE0-D3(BJ)/def2-TZVP relaxed scans of model molecules, by rescanning GAFF2 with candidate terms and, where two terms are coupled, fitting them in turn:
 
   | Set | Bond (patterns) | Term | rms vs PBE0 | Replaces |
@@ -1050,7 +1051,7 @@ Keep the agent repository and the Fortran repository under separate version cont
 - A successful launcher exit, numerical validation, screening pass and scientific production readiness are distinct milestones. A fixed-duration run is not necessarily equilibrated.
 - `relax-internal-T` applies to molecular-thermostat, fully flexible liquids; it resets internal velocities and does not modify coordinates, force field or thermostat. Its convergence rule uses tail means of 0.5 ps cycles.
 - Thermalization extends in fixed 10 ps segments; it does not change force-field parameters, thermostat, time step or budget autonomously, and the production check reports without acting.
-- Python regression tests (281) do not validate all combinations of external tools and engine branches.
+- Python regression tests (282) do not validate all combinations of external tools and engine branches.
 
 ## 15. Further documentation
 
