@@ -486,7 +486,7 @@ def parameterize(big, nb, classes, bonds, amber, cof_parameters=True):
                          details=[l.strip() for l in frcmod.splitlines() if 'ATTN' in l.upper()][:5])
     fragment_types = [t for _, t, _ in F.read_mol2_atoms(amber / 'fragment_bcc.mol2')]
     fragment_bonds = [tuple(b) for b in chosen['frag']['bonds']]
-    substituted, sets = [], []
+    substituted, sets, param_notes = [], [], []
     if cof_parameters:
         torsions = (F.bonded_terms(len(fragment_types), fragment_bonds, fragment_types)['torsion']
                     | F.bonded_terms(big.n, bonds, chosen['types'])['torsion'])
@@ -503,7 +503,7 @@ def parameterize(big, nb, classes, bonds, amber, cof_parameters=True):
             substituted = [dict(torsion='-'.join(t), source=src, terms=[list(f) for f in fourier])
                            for t, (fourier, src) in sorted(terms.items())]
             used = sorted({src.split()[0] for _, src in terms.values()})
-            chosen['notes'].append(f'NOTE: {len(terms)} torsion type(s) from COF parameter set(s) '
+            param_notes.append(f'NOTE: {len(terms)} torsion type(s) from COF parameter set(s) '
                                    f'{", ".join(used)} (dynemol_agent/data/cof); parmchk2\'s file kept as '
                                    'fragment_parmchk2.frcmod')
     mismatches = F.type_pair_check(classes, chosen['types'], bonds, chosen['frag'], amber / 'fragment_bcc.mol2',
@@ -517,17 +517,18 @@ def parameterize(big, nb, classes, bonds, amber, cof_parameters=True):
                              'or cut shell) may show the missing pairs.')
     breaks = F.paired_type_breaks(chosen['types'], bonds)
     if breaks:
-        chosen['notes'].append(f'NOTE: GAFF2 paired types give {len(breaks)} atom(s) two double bonds (e.g. atom '
+        param_notes.append(f'NOTE: GAFF2 paired types give {len(breaks)} atom(s) two double bonds (e.g. atom '
                                f'{breaks[0][0] + 1} {breaks[0][1]}): the pattern cannot alternate there (as round a '
                                'porphyrin ring), so torsions about those bonds may take terms of the wrong bond order '
                                'unless a COF parameter set covers them')
     uncovered = F.term_coverage(bonds, chosen['types'], fragment_bonds, fragment_types)
     if uncovered:       # only when the types could not be copied per atom (transfer's fallback)
-        chosen['notes'].append(f'NOTE: {len(uncovered)} bonded term(s) of the cell have type combinations '
+        param_notes.append(f'NOTE: {len(uncovered)} bonded term(s) of the cell have type combinations '
                                'the fragment does not contain (e.g. ' + uncovered[0].split(' is ')[0] + '); '
                                'their parameters come from GAFF2 alone')
     return dict(chosen=chosen, levels=levels, types=chosen['types'], charges=chosen['charges'],
-                notes=chosen['notes'], frcmod=frcmod, uncovered=uncovered, cof_sets=[s['name'] for s in sets],
+                notes=chosen['notes'], param_notes=param_notes, frcmod=frcmod, uncovered=uncovered,
+                cof_sets=[s['name'] for s in sets],
                 paired_type_breaks=[dict(atom=i + 1, type=t, double_bonds_to=[f'{k + 1} {u}' for k, u in d])
                                     for i, t, d in breaks],
                 cof_replaced=substituted)
@@ -702,7 +703,7 @@ def _prepare(root, source, big, notes, reps, cutoff, damping, notes_e, structure
                        'GAFF2 lattice buckles this way (N3-COF: 2.4 A at the PBE0 cell, flat with a and b 1% longer)'
                        + (f'; this run is already expanded by {expand_cell:g}%' if expand_cell else
                           '; to check, prepare it again with --expand-cell 1: if the wave goes, it comes from the cell'))
-    notes_q = notes_q + notes_a
+    notes_q = notes_q + par['param_notes'] + notes_a     # charge notes are replaced by each recharge pass
     inputs = write_inputs(root, F.fold(cell, periodic), types, residue, prmtop, inpcrd, temperature, cutoff,
                           damping, periodic, velocities=F.maxwell_boltzmann(big.el, temperature, seed))
     psf, prm, structure_pdb, card, velocities, result = (inputs[k] for k in

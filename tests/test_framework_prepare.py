@@ -341,3 +341,19 @@ def test_expand_cell_is_applied_recorded_and_checked(tmp_path, monkeypatch):
     for bad in (0., 6.):
         with pytest.raises(AgentError, match='--expand-cell'):
             fp.prepare_framework(chain_xyz(tmp_path), tmp_path / f'bad{bad}', expand_cell=bad)
+
+
+def test_parameter_notes_survive_the_recharge_passes(tmp_path, monkeypatch, capsys):
+    """Notes from parameterization (here a paired-type break) stay in the record and the log after
+    a recharge pass, which replaces only the charge notes."""
+    monkeypatch.setattr(F, 'paired_type_breaks', lambda types, bonds: [(0, 'cc', [(1, 'cd'), (2, 'cd')])])
+    note = 'NOTE: GAFF2 paired types give 1 atom(s) two double bonds'
+    (tmp_path / 'r0').mkdir()
+    m, _, _ = prepare(tmp_path / 'r0', monkeypatch, recharge=0)
+    assert any(n.startswith(note) for n in m['charge_transfer'])
+    capsys.readouterr()
+    (tmp_path / 'r1').mkdir()
+    m, _, _, _ = prepare_annealed(tmp_path / 'r1', monkeypatch)
+    assert m['recharge']['passes'] and any(n.startswith(note) for n in m['charge_transfer'])
+    assert note in capsys.readouterr().out
+    assert m['checks']['paired_type_breaks'] == [dict(atom=1, type='cc', double_bonds_to=['2 cd', '3 cd'])]
