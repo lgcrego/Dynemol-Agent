@@ -79,7 +79,7 @@ Then check what was found:
 
 ```bash
 dynemol-agent check-env
-OPENBLAS_NUM_THREADS=1 python -m pytest -q tests        # 280 tests
+OPENBLAS_NUM_THREADS=1 python -m pytest -q tests        # 281 tests
 ```
 
 ## Documentation

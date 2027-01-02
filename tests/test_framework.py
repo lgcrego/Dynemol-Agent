@@ -2,6 +2,8 @@
 from collections import Counter
 import json
 import math
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -815,29 +817,54 @@ def test_term_coverage_names_what_the_fragment_lacks():
         'angle c3-c2-c3 is in the cell but not in the fragment']
 
 
-def test_the_shipped_imine_set_holds_the_pbe0_fit():
-    """dynemol_agent/data/cof/imine_pbe0.frcmod: the C=N and N-aryl terms fitted to PBE0, one entry
-    per GAFF2 type pattern, the two-term N-aryl torsion read as one torsion."""
-    sets = F.cof_parameter_sets()
-    assert [s['name'] for s in sets] == ['imine_pbe0']
-    assert sets[0]['torsions'] == {
-        ('X', 'cf', 'ne', 'X'): ((2, 17.0, 180.0, 2.0),), ('X', 'ce', 'nf', 'X'): ((2, 17.0, 180.0, 2.0),),
-        ('X', 'ca', 'ne', 'cf'): ((1, 0.8, 180.0, 2.0), (1, 0.25, 0.0, 4.0)),
-        ('X', 'ca', 'nf', 'ce'): ((1, 0.8, 180.0, 2.0), (1, 0.25, 0.0, 4.0))}
+def test_the_shipped_sets_hold_the_pbe0_fits():
+    """dynemol_agent/data/cof: imine (C=N of an N-aryl imine, N-aryl, C-aryl), azine (C=N) and
+    porphyrin (meso-aryl) terms fitted to PBE0, one entry per GAFF2 type pattern; the two-term
+    N-aryl torsion is read as one torsion."""
+    sets = {s['name']: s['torsions'] for s in F.cof_parameter_sets()}
+    assert sorted(sets) == ['azine_pbe0', 'imine_pbe0', 'porphyrin_pbe0']
+    cn, caryl = ((2, 17.0, 180.0, 2.0),), ((1, 1.0, 180.0, 2.0),)
+    naryl = ((1, 0.8, 180.0, 2.0), (1, 0.25, 0.0, 4.0))
+    assert sets['imine_pbe0'] == {
+        ('X', 'cf', 'ne', 'ca'): cn, ('X', 'ce', 'nf', 'ca'): cn,
+        ('X', 'ca', 'ne', 'cf'): naryl, ('X', 'ca', 'nf', 'ce'): naryl,
+        ('X', 'ca', 'cf', 'ne'): caryl, ('X', 'ca', 'ce', 'nf'): caryl,
+        ('X', 'ca', 'cf', 'h4'): caryl, ('X', 'ca', 'ce', 'h4'): caryl}
+    assert sets['azine_pbe0'] == {('X', 'cf', 'ne', 'ne'): ((2, 22.0, 180.0, 2.0),),
+                                  ('X', 'ce', 'nf', 'nf'): ((2, 22.0, 180.0, 2.0),)}
+    meso = ((1, 0.3, 180.0, 2.0),)
+    assert sets['porphyrin_pbe0'] == {('X', 'ca', a, b): meso for a in ('ce', 'cf') for b in ('cc', 'cd')}
 
 
-def test_cof_parameters_select_the_cn_double_bond_and_the_n_aryl_bond():
-    """C=N of a conjugated chain (ce=nf, cf=ne) and the aryl-N bond with the imine carbon outside are
-    matched, in either direction; the C-aryl side (ca-cf), single bonds (ce-ne, N-N, a C-N bond whose
-    N is not doubly bonded) and aromatic rings keep parmchk2/GAFF2's terms."""
+def test_cof_parameters_select_the_linkage_torsions():
+    """Imine C=N (N-aryl side), azine C=N (N-N side), N-aryl and C-aryl bonds are matched in either
+    direction, each by its own entry; single bonds (ce-ne, N-N, a C-N bond whose N is not doubly
+    bonded) and aromatic rings keep parmchk2/GAFF2's terms."""
     torsions = {('ca', 'cf', 'ne', 'ca'), ('ca', 'ne', 'cf', 'h4'), ('ca', 'ca', 'ne', 'cf'),
                 ('ca', 'ca', 'nf', 'ce'), ('ca', 'ca', 'cf', 'ne'), ('cf', 'ne', 'ne', 'cf'),
-                ('ca', 'ca', 'ne', 'ce'), ('ca', 'ce', 'ne', 'ca'), ('ca', 'ca', 'ca', 'ca'), ('h4', 'ce', 'nf', 'nf')}
+                ('ca', 'ca', 'ne', 'ce'), ('ca', 'ce', 'ne', 'ca'), ('ca', 'ca', 'ca', 'ca'), ('h4', 'ce', 'nf', 'nf'),
+                ('ca', 'ca', 'cf', 'h4')}
     got = F.match_cof_parameters(torsions, F.cof_parameter_sets())
     assert {t: src for t, (_, src) in got.items()} == {
-        ('ca', 'cf', 'ne', 'ca'): 'imine_pbe0 X-cf-ne-X', ('ca', 'ne', 'cf', 'h4'): 'imine_pbe0 X-cf-ne-X',
-        ('h4', 'ce', 'nf', 'nf'): 'imine_pbe0 X-ce-nf-X',
-        ('ca', 'ca', 'ne', 'cf'): 'imine_pbe0 X-ca-ne-cf', ('ca', 'ca', 'nf', 'ce'): 'imine_pbe0 X-ca-nf-ce'}
+        ('ca', 'cf', 'ne', 'ca'): 'imine_pbe0 X-cf-ne-ca', ('ca', 'ne', 'cf', 'h4'): 'imine_pbe0 X-cf-ne-ca',
+        ('h4', 'ce', 'nf', 'nf'): 'azine_pbe0 X-ce-nf-nf',
+        ('ca', 'ca', 'ne', 'cf'): 'imine_pbe0 X-ca-ne-cf', ('ca', 'ca', 'nf', 'ce'): 'imine_pbe0 X-ca-nf-ce',
+        ('ca', 'ca', 'cf', 'ne'): 'imine_pbe0 X-ca-cf-ne', ('ca', 'ca', 'cf', 'h4'): 'imine_pbe0 X-ca-cf-h4'}
+
+
+def test_cof_parameters_on_the_dhatph_fragment():
+    """The real GAFF2 types of the DhaTph fragment (AmberTools 24): the imine linkage and all four
+    meso-phenyl torsions of the porphyrin are matched, without overlaps."""
+    text = (Path(__file__).parent / 'fixtures' / 'frameworks' / 'dhatph_fragment_bcc.mol2').read_text()
+    atoms = text.split('@<TRIPOS>ATOM')[1].split('@<TRIPOS>BOND')[0].strip().splitlines()
+    bl = text.split('@<TRIPOS>BOND')[1].split('@<TRIPOS>')[0].strip().splitlines()
+    types = [a.split()[5] for a in atoms]
+    bonds = [(int(b.split()[1]) - 1, int(b.split()[2]) - 1) for b in bl]
+    got = F.match_cof_parameters(F.bonded_terms(len(types), bonds, types)['torsion'], F.cof_parameter_sets())
+    assert {'-'.join(t): src.split()[1] for t, (_, src) in got.items()} == {
+        'ca-ca-ce-cc': 'X-ca-ce-cc', 'ca-ca-ce-cd': 'X-ca-ce-cd', 'ca-ca-cf-cc': 'X-ca-cf-cc',
+        'ca-ca-cf-cd': 'X-ca-cf-cd', 'ca-ca-ce-h4': 'X-ca-ce-h4', 'ca-ca-ce-nf': 'X-ca-ce-nf',
+        'ca-ca-nf-ce': 'X-ca-nf-ce', 'ca-ce-nf-ca': 'X-ce-nf-ca', 'ca-nf-ce-h4': 'X-ce-nf-ca'}
 
 
 def test_cof_parameter_sets_are_checked(tmp_path):
@@ -883,23 +910,22 @@ NONBON
 
 
 def test_replace_torsions_rewrites_a_parmchk2_frcmod():
-    """TAPB-PDA's DIHE section (AmberTools 24): the two C=N torsions are replaced, the N-aryl
-    torsion (from a gaff2.dat wildcard, so absent) is added with its two Fourier terms, everything
-    else is kept."""
+    """TAPB-PDA's DIHE section (AmberTools 24): the two C=N torsions and parmchk2's three-term C-aryl
+    estimate are replaced, the N-aryl torsion (from a gaff2.dat wildcard, so absent) is added with
+    its two Fourier terms, everything else is kept."""
     terms = F.match_cof_parameters({('ca', 'cf', 'ne', 'ca'), ('ca', 'ne', 'cf', 'h4'), ('ca', 'ca', 'ne', 'cf'),
                                     ('ca', 'ca', 'cf', 'ne')}, F.cof_parameter_sets())
     new = F.replace_torsions(PARMCHK2_TAPB, terms)
     dihe = new.split('DIHE\n')[1].split('\n\nIMPROPER')[0].splitlines()
     assert dihe == [
-        'ca-ca-cf-ne   4    4.000       180.000          -2.000      same as ca-ce-ce-n2',
-        'ca-ca-cf-ne   1    0.820       180.000           1.000      same as ca-ce-ce-n2, penalty score=936.0',
+        'ca-ca-cf-ne   1    1.000       180.000           2.000      imine_pbe0 X-ca-cf-ne (dynemol-agent COF parameters)',
         'ca-ca-ne-cf   1    0.800       180.000          -2.000      imine_pbe0 X-ca-ne-cf (dynemol-agent COF parameters)',
         'ca-ca-ne-cf   1    0.250         0.000           4.000      imine_pbe0 X-ca-ne-cf (dynemol-agent COF parameters)',
-        'ca-cf-ne-ca   2   17.000       180.000           2.000      imine_pbe0 X-cf-ne-X (dynemol-agent COF parameters)',
-        'ca-ne-cf-h4   2   17.000       180.000           2.000      imine_pbe0 X-cf-ne-X (dynemol-agent COF parameters)']
+        'ca-cf-ne-ca   2   17.000       180.000           2.000      imine_pbe0 X-cf-ne-ca (dynemol-agent COF parameters)',
+        'ca-ne-cf-h4   2   17.000       180.000           2.000      imine_pbe0 X-cf-ne-ca (dynemol-agent COF parameters)']
     assert 'ca-h4-cf-ne         1.1' in new and new.endswith('NONBON\n\n')
     assert F.replace_torsions(new, terms) == new                           # idempotent
-    assert [p['term'] for p in F.frcmod_penalties(new)] == ['ca-ca-cf-ne']  # replaced terms are not estimates
+    assert F.frcmod_penalties(new) == []                                   # replaced terms are not estimates
     bare = 'remark\nMASS\n\nBOND\n\nANGLE\n\nIMPROPER\n\nNONBON\n'
     added = F.replace_torsions(bare, {('ca', 'cf', 'ne', 'ca'): terms[('ca', 'cf', 'ne', 'ca')]})
     assert 'DIHE\nca-cf-ne-ca   2   17.000' in added and added.index('DIHE') < added.index('IMPROPER')

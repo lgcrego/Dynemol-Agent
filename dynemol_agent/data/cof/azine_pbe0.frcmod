@@ -1,0 +1,4 @@
+Azine C=N torsions fitted to PBE0-D3(BJ)/def2-TZVP relaxed scans of benzalazine (Dynemol-Agent user guide, 10.7)
+DIHE
+X -cf-ne-ne   2   22.000       180.000           2.000      C=N double bond of an azine; X -c2-n2-X form (GAFF2 8.3); rms 0.21 kcal/mol over 180-135 deg
+X -ce-nf-nf   2   22.000       180.000           2.000      C=N double bond of an azine; X -c2-n2-X form (GAFF2 8.3); rms 0.21 kcal/mol over 180-135 deg
