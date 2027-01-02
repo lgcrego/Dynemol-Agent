@@ -1,6 +1,10 @@
-Porphyrin meso-aryl torsion fitted to PBE0-D3(BJ)/def2-TZVP relaxed scans of 5-phenylporphyrin (Dynemol-Agent user guide, 10.7)
+Porphyrin meso-aryl and ring (meso-alpha) torsions fitted together to PBE0-D3(BJ)/def2-TZVP relaxed scans of 5-phenylporphyrin (Dynemol-Agent user guide, 10.7)
 DIHE
-X -ca-ce-cc   1    0.300       180.000           2.000      meso-aryl of a porphyrin; rms 0.48 kcal/mol over 30-90 deg (parmchk2/gaff2.dat: 3.77 and 0.585)
-X -ca-ce-cd   1    0.300       180.000           2.000      meso-aryl of a porphyrin
-X -ca-cf-cc   1    0.300       180.000           2.000      meso-aryl of a porphyrin
-X -ca-cf-cd   1    0.300       180.000           2.000      meso-aryl of a porphyrin
+X -ca-ce-cc   1    1.100       180.000           2.000      meso-aryl of a porphyrin; energy rms 0.18 kcal/mol over 30-90 deg (parmchk2/gaff2.dat: 3.77 and 0.585)
+X -ca-ce-cd   1    1.100       180.000           2.000      meso-aryl of a porphyrin
+X -ca-cf-cc   1    1.100       180.000           2.000      meso-aryl of a porphyrin
+X -ca-cf-cd   1    1.100       180.000           2.000      meso-aryl of a porphyrin
+X -cc-ce-X    1    2.000       180.000           2.000      porphyrin ring, meso-alpha bond; core out-of-plane rms 0.005 A against PBE0 over 30-90 deg of the aryl (parmchk2: 0.12-6.8, penalties to 541)
+X -cc-cf-X    1    2.000       180.000           2.000      porphyrin ring, meso-alpha bond
+X -cd-ce-X    1    2.000       180.000           2.000      porphyrin ring, meso-alpha bond
+X -cd-cf-X    1    2.000       180.000           2.000      porphyrin ring, meso-alpha bond

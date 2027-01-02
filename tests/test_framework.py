@@ -832,8 +832,9 @@ def test_the_shipped_sets_hold_the_pbe0_fits():
         ('X', 'ca', 'cf', 'h4'): caryl, ('X', 'ca', 'ce', 'h4'): caryl}
     assert sets['azine_pbe0'] == {('X', 'cf', 'ne', 'ne'): ((2, 22.0, 180.0, 2.0),),
                                   ('X', 'ce', 'nf', 'nf'): ((2, 22.0, 180.0, 2.0),)}
-    meso = ((1, 0.3, 180.0, 2.0),)
-    assert sets['porphyrin_pbe0'] == {('X', 'ca', a, b): meso for a in ('ce', 'cf') for b in ('cc', 'cd')}
+    meso, ring = ((1, 1.1, 180.0, 2.0),), ((1, 2.0, 180.0, 2.0),)
+    assert sets['porphyrin_pbe0'] == {**{('X', 'ca', a, b): meso for a in ('ce', 'cf') for b in ('cc', 'cd')},
+                                      **{('X', b, a, 'X'): ring for a in ('ce', 'cf') for b in ('cc', 'cd')}}
 
 
 def test_cof_parameters_select_the_linkage_torsions():
@@ -853,18 +854,24 @@ def test_cof_parameters_select_the_linkage_torsions():
 
 
 def test_cof_parameters_on_the_dhatph_fragment():
-    """The real GAFF2 types of the DhaTph fragment (AmberTools 24): the imine linkage and all four
-    meso-phenyl torsions of the porphyrin are matched, without overlaps."""
+    """The real GAFF2 types of the DhaTph fragment (AmberTools 24): the imine linkage, the four
+    meso-phenyl torsions and every torsion about the meso-alpha bonds of the porphyrin ring (in all
+    four type pairings, antechamber's break of the paired types included) are matched, without
+    overlaps; nothing else is."""
     text = (Path(__file__).parent / 'fixtures' / 'frameworks' / 'dhatph_fragment_bcc.mol2').read_text()
     atoms = text.split('@<TRIPOS>ATOM')[1].split('@<TRIPOS>BOND')[0].strip().splitlines()
     bl = text.split('@<TRIPOS>BOND')[1].split('@<TRIPOS>')[0].strip().splitlines()
     types = [a.split()[5] for a in atoms]
     bonds = [(int(b.split()[1]) - 1, int(b.split()[2]) - 1) for b in bl]
     got = F.match_cof_parameters(F.bonded_terms(len(types), bonds, types)['torsion'], F.cof_parameter_sets())
-    assert {'-'.join(t): src.split()[1] for t, (_, src) in got.items()} == {
-        'ca-ca-ce-cc': 'X-ca-ce-cc', 'ca-ca-ce-cd': 'X-ca-ce-cd', 'ca-ca-cf-cc': 'X-ca-cf-cc',
-        'ca-ca-cf-cd': 'X-ca-cf-cd', 'ca-ca-ce-h4': 'X-ca-ce-h4', 'ca-ca-ce-nf': 'X-ca-ce-nf',
-        'ca-ca-nf-ce': 'X-ca-nf-ce', 'ca-ce-nf-ca': 'X-ce-nf-ca', 'ca-nf-ce-h4': 'X-ce-nf-ca'}
+    by = {}
+    for t, (_, src) in got.items():
+        by.setdefault(src.split()[1], set()).add('-'.join(t))
+    assert {k: len(v) for k, v in by.items()} == {
+        'X-ca-ce-cc': 1, 'X-ca-ce-cd': 1, 'X-ca-cf-cc': 1, 'X-ca-cf-cd': 1,           # meso-phenyl
+        'X-ca-ce-h4': 1, 'X-ca-ce-nf': 1, 'X-ca-nf-ce': 1, 'X-ce-nf-ca': 2,           # imine
+        'X-cc-ce-X': 8, 'X-cc-cf-X': 10, 'X-cd-ce-X': 6, 'X-cd-cf-X': 4}             # ring, meso-alpha (28)
+    assert by['X-ce-nf-ca'] == {'ca-ce-nf-ca', 'ca-nf-ce-h4'} and 'ca-cf-cc-na' in by['X-cc-cf-X']
 
 
 def test_cof_parameter_sets_are_checked(tmp_path):
